@@ -1,0 +1,9 @@
+{
+  "filter_paths": "node_modules|contracts/mocks|test",
+  "exclude_informational": false,
+  "exclude_low": false,
+  "exclude_medium": false,
+  "exclude_high": false,
+  "detectors_to_exclude": "solc-version,naming-convention,too-many-digits",
+  "compile_force_framework": "hardhat"
+}
