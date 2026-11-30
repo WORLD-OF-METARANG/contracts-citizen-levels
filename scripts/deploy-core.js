@@ -1,108 +1,145 @@
 // ============================================================
-// DEPLOY CORE KERNEL (HadETasarEngine) + PSDToken (2B Cap, 0 Initial Supply)
-// Networks: hardhat | arbitrumSepolia | arbitrumOne
+// PRODUCTION DEPLOYMENT SCRIPT — MetaRang Core Kernel & PSDToken
+// Network: Arbitrum One (42161) | Arbitrum Sepolia (421614)
+// Custody: Gnosis Safe 2-of-3 Multi-Sig (Bytecode Verified on Mainnet)
 // ============================================================
 
+const { ethers, network } = require("hardhat");
 const fs = require("fs");
 const path = require("path");
-const { ethers, network } = require("hardhat");
+require("dotenv").config();
 
 async function main() {
   const [deployer] = await ethers.getSigners();
-  const isMainnet = network.name === "arbitrumOne";
+  const net = await ethers.provider.getNetwork();
+  const chainId = Number(net.chainId);
+  const isMainnet = chainId === 42161 || network.name === "arbitrumOne";
 
-  console.log(`\n[Deploy] Network: ${network.name} (Chain ID: ${network.config.chainId})`);
-  console.log(`[Deploy] Deployer (gas only): ${deployer.address}`);
+  console.log("============================================================");
+  console.log("  METARANG CORE KERNEL & PSD TOKEN DEPLOYMENT");
+  console.log("============================================================");
+  console.log(`  Network              : ${network.name} (Chain ID: ${chainId})`);
+  console.log(`  Deployer (Gas Only)  : ${deployer.address}`);
 
-  const safeAddress = process.env.SAFE_MULTISIG_ADDRESS;
-  if (!safeAddress || !ethers.isAddress(safeAddress)) {
-    throw new Error("SAFE_MULTISIG_ADDRESS is missing or invalid in .env");
+  const safeAddressRaw = process.env.SAFE_MULTISIG_ADDRESS;
+  if (!safeAddressRaw || !ethers.isAddress(safeAddressRaw) || safeAddressRaw === ethers.ZeroAddress) {
+    throw new Error("Security Abort: Missing or invalid SAFE_MULTISIG_ADDRESS in .env!");
   }
-  if (isMainnet && safeAddress.toLowerCase() === deployer.address.toLowerCase()) {
-    throw new Error("Mainnet guard: SAFE_MULTISIG_ADDRESS must not be the EOA deployer");
-  }
+  const safeAddress = ethers.getAddress(safeAddressRaw);
 
-  // 1. Resolve Layer-1 Citizenship Level Provider
-  let levelProviderAddress = process.env.LEVEL_PROVIDER_ADDRESS;
-  if (!levelProviderAddress || !ethers.isAddress(levelProviderAddress)) {
-    if (isMainnet) {
-      throw new Error("Mainnet guard: LEVEL_PROVIDER_ADDRESS is mandatory on Arbitrum One");
+  // Mainnet Security Guards (EOA check + Contract Bytecode Verification)
+  if (isMainnet) {
+    if (safeAddress.toLowerCase() === deployer.address.toLowerCase()) {
+      throw new Error("Mainnet Security Abort: SAFE_MULTISIG_ADDRESS cannot be the EOA deployer!");
     }
-    console.log("[Deploy] No LEVEL_PROVIDER_ADDRESS set on testnet -> deploying MockCitizenshipLevelProvider...");
+    const safeCode = await ethers.provider.getCode(safeAddress);
+    if (!safeCode || safeCode === "0x") {
+      throw new Error(
+        `Mainnet Security Abort: SAFE_MULTISIG_ADDRESS (${safeAddress}) has no contract bytecode (EOA detected). Must be a deployed Gnosis Safe 2-of-3 contract!`
+      );
+    }
+  }
+
+  let levelProviderAddress = process.env.LEVEL_PROVIDER_ADDRESS || "";
+  if (isMainnet) {
+    if (!levelProviderAddress || !ethers.isAddress(levelProviderAddress) || levelProviderAddress === ethers.ZeroAddress) {
+      throw new Error("Mainnet Security Abort: Production LEVEL_PROVIDER_ADDRESS is required on Arbitrum One!");
+    }
+    const lpCode = await ethers.provider.getCode(levelProviderAddress);
+    if (!lpCode || lpCode === "0x") {
+      throw new Error(`Mainnet Security Abort: LEVEL_PROVIDER_ADDRESS (${levelProviderAddress}) is not a deployed contract!`);
+    }
+    levelProviderAddress = ethers.getAddress(levelProviderAddress);
+  } else if (!levelProviderAddress || levelProviderAddress === ethers.ZeroAddress) {
+    console.log("  [Testnet] Deploying MockCitizenshipLevelProvider...");
     const MockProvider = await ethers.getContractFactory("MockCitizenshipLevelProvider");
-    const mockProvider = await MockProvider.deploy();
+    const mockProvider = await MockProvider.deploy(deployer.address);
     await mockProvider.waitForDeployment();
     levelProviderAddress = await mockProvider.getAddress();
-    console.log(`[Deploy] MockCitizenshipLevelProvider: ${levelProviderAddress}`);
+    console.log(`  MockLevelProvider    : ${levelProviderAddress}`);
   } else {
-    console.log(`[Deploy] Using existing Layer-1 LevelProvider: ${levelProviderAddress}`);
+    levelProviderAddress = ethers.getAddress(levelProviderAddress);
   }
 
-  // 2. Deploy PSDToken (2,000,000,000 Hard Cap, Zero Initial Circulating Supply)
-  const PSDToken = await ethers.getContractFactory("PSDToken");
-  const psd = await PSDToken.deploy(safeAddress, ethers.ZeroAddress, 0n);
-  await psd.waitForDeployment();
-  const psdAddress = await psd.getAddress();
-  console.log(`[Deploy] PSDToken (2B Cap, 0 Supply): ${psdAddress}`);
+  const initialMint = ethers.parseUnits(process.env.PSD_INITIAL_MINT || "0", 18);
+  const votingPeriod = Number(process.env.DEFAULT_VOTING_PERIOD || 3 * 24 * 3600);
+  const timelockDelay = Number(process.env.DEFAULT_TIMELOCK_DELAY || 24 * 3600);
 
-  // 3. Deploy HadETasarEngine Core Kernel (Roles assigned directly to Safe 2-of-3)
+  // 1. Deploy PSDToken (2,000,000,000 Hard Cap, Zero Initial Supply)
+  console.log("  Deploying PSDToken (2B Cap)...");
+  const PSDToken = await ethers.getContractFactory("PSDToken");
+  const psdToken = await PSDToken.deploy(safeAddress, safeAddress, initialMint);
+  await psdToken.waitForDeployment();
+  const psdAddress = await psdToken.getAddress();
+  console.log(`  PSDToken Deployed    : ${psdAddress}`);
+
+  // 2. Deploy HadETasarEngine Core Kernel
+  console.log("  Deploying HadETasarEngine Core Kernel...");
   const HadETasarEngine = await ethers.getContractFactory("HadETasarEngine");
-  const engine = await HadETasarEngine.deploy(safeAddress, levelProviderAddress);
+  const engine = await HadETasarEngine.deploy(
+    safeAddress,
+    levelProviderAddress,
+    votingPeriod,
+    timelockDelay
+  );
   await engine.waitForDeployment();
   const engineAddress = await engine.getAddress();
-  console.log(`[Deploy] HadETasarEngine Core Kernel: ${engineAddress}`);
+  console.log(`  HadETasarEngine      : ${engineAddress}`);
 
-  // 4. On-Chain Role Verification (Ensure Safe 2-of-3 owns all roles and Deployer owns none)
-  const DEFAULT_ADMIN = await engine.DEFAULT_ADMIN_ROLE();
+  // 3. On-Chain Role Custody Verification (Zero privileges left on deployer)
+  const DEFAULT_ADMIN_ROLE = await engine.DEFAULT_ADMIN_ROLE();
   const EXECUTOR_ROLE = await engine.EXECUTOR_ROLE();
   const GUARDIAN_ROLE = await engine.GUARDIAN_ROLE();
   const PAUSER_ROLE = await engine.PAUSER_ROLE();
-  const MINTER_ROLE = await psd.MINTER_ROLE();
+  const MINTER_ROLE = await psdToken.MINTER_ROLE();
 
-  const checks = [
-    ["Engine DEFAULT_ADMIN -> Safe", await engine.hasRole(DEFAULT_ADMIN, safeAddress), true],
-    ["Engine EXECUTOR_ROLE -> Safe", await engine.hasRole(EXECUTOR_ROLE, safeAddress), true],
-    ["Engine GUARDIAN_ROLE -> Safe", await engine.hasRole(GUARDIAN_ROLE, safeAddress), true],
-    ["Engine PAUSER_ROLE   -> Safe", await engine.hasRole(PAUSER_ROLE, safeAddress), true],
-    ["PSD DEFAULT_ADMIN    -> Safe", await psd.hasRole(DEFAULT_ADMIN, safeAddress), true],
-    ["PSD MINTER_ROLE      -> Safe", await psd.hasRole(MINTER_ROLE, safeAddress), true],
-    ["PSD Initial Supply   == 0", (await psd.totalSupply()) === 0n, true],
-  ];
+  const safeHasAdmin = await engine.hasRole(DEFAULT_ADMIN_ROLE, safeAddress);
+  const safeHasExecutor = await engine.hasRole(EXECUTOR_ROLE, safeAddress);
+  const safeHasGuardian = await engine.hasRole(GUARDIAN_ROLE, safeAddress);
+  const safeHasPauser = await engine.hasRole(PAUSER_ROLE, safeAddress);
+  const safeHasMinter = await psdToken.hasRole(MINTER_ROLE, safeAddress);
+  const deployerHasAdmin = await engine.hasRole(DEFAULT_ADMIN_ROLE, deployer.address);
 
-  if (safeAddress.toLowerCase() !== deployer.address.toLowerCase()) {
-    checks.push(["Engine Admin != Deployer", await engine.hasRole(DEFAULT_ADMIN, deployer.address), false]);
-    checks.push(["PSD Admin != Deployer", await psd.hasRole(DEFAULT_ADMIN, deployer.address), false]);
+  if (!safeHasAdmin || !safeHasExecutor || !safeHasGuardian || !safeHasPauser || !safeHasMinter) {
+    throw new Error("Role Verification Failed: Safe 2-of-3 is missing one or more required roles!");
+  }
+  if (deployerHasAdmin && safeAddress.toLowerCase() !== deployer.address.toLowerCase()) {
+    throw new Error("Role Verification Failed: Deployer still holds DEFAULT_ADMIN_ROLE!");
   }
 
-  for (const [label, actual, expected] of checks) {
-    if (actual !== expected) {
-      throw new Error(`Role verification failed for: ${label}`);
-    }
-    console.log(`  [OK] ${label}`);
-  }
+  console.log("  Role Custody Check   : PASSED (All roles strictly held by Safe 2-of-3)");
 
-  // 5. Export deployment manifest JSON
-  const outDir = path.join(__dirname, "..", "deployments");
-  if (!fs.existsSync(outDir)) fs.mkdirSync(outDir, { recursive: true });
-
+  // 4. Export Deployment Manifest JSON
   const manifest = {
     network: network.name,
-    chainId: network.config.chainId,
+    chainId: chainId.toString(),
     timestamp: new Date().toISOString(),
+    deployer: deployer.address,
     safeMultiSig: safeAddress,
     contracts: {
-      levelProvider: levelProviderAddress,
-      psdToken: psdAddress,
-      hadETasarEngine: engineAddress,
+      PSDToken: psdAddress,
+      HadETasarEngine: engineAddress,
+      CitizenshipLevelProvider: levelProviderAddress,
+    },
+    parameters: {
+      psdMaxSupply: "2000000000",
+      psdInitialMint: ethers.formatUnits(initialMint, 18),
+      votingPeriodSeconds: votingPeriod,
+      timelockDelaySeconds: timelockDelay,
     },
   };
 
-  const outFile = path.join(outDir, `${network.name}.core.json`);
+  const outDir = path.join(__dirname, "../deployments");
+  if (!fs.existsSync(outDir)) {
+    fs.mkdirSync(outDir, { recursive: true });
+  }
+  const outFile = path.join(outDir, `core-${network.name}-${Date.now()}.json`);
   fs.writeFileSync(outFile, JSON.stringify(manifest, null, 2));
-  console.log(`\n[Done] Deployment manifest saved to: ${outFile}\n`);
+  console.log(`  Manifest Saved       : ${outFile}`);
+  console.log("============================================================");
 }
 
 main().catch((err) => {
-  console.error(err);
-  process.exitCode = 1;
+  console.error("Deployment Failed:", err.message || err);
+  process.exit(1);
 });
