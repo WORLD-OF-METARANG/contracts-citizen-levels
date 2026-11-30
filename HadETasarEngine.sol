@@ -1,47 +1,67 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-// ============================================================
-// SECTION 1: INLINE OPENZEPPELIN v5 COMPATIBLE PRIMITIVES
-// (Zero External Imports — Offline Remix Compilation Ready)
-// ============================================================
+// ============================================================================
+// Minimal Standalone OpenZeppelin-Compatible Security & Math Modules
+// Zero External Imports (Compiles offline in Hardhat & Remix without viaIR)
+// ============================================================================
 
 abstract contract Context {
     function _msgSender() internal view virtual returns (address) {
         return msg.sender;
     }
+}
 
-    function _msgData() internal view virtual returns (bytes calldata) {
-        return msg.data;
+abstract contract Pausable is Context {
+    bool private _paused;
+
+    event Paused(address account);
+    event Unpaused(address account);
+
+    error EnforcedPause();
+    error ExpectedPause();
+
+    modifier whenNotPaused() {
+        if (_paused) revert EnforcedPause();
+        _;
+    }
+
+    modifier whenPaused() {
+        if (!_paused) revert ExpectedPause();
+        _;
+    }
+
+    function paused() public view virtual returns (bool) {
+        return _paused;
+    }
+
+    function _pause() internal virtual whenNotPaused {
+        _paused = true;
+        emit Paused(_msgSender());
+    }
+
+    function _unpause() internal virtual whenPaused {
+        _paused = false;
+        emit Unpaused(_msgSender());
     }
 }
 
-interface IERC165 {
-    function supportsInterface(bytes4 interfaceId) external view returns (bool);
-}
+abstract contract ReentrancyGuard {
+    uint256 private constant NOT_ENTERED = 1;
+    uint256 private constant ENTERED = 2;
+    uint256 private _status = NOT_ENTERED;
 
-abstract contract ERC165 is IERC165 {
-    function supportsInterface(bytes4 interfaceId) public view virtual returns (bool) {
-        return interfaceId == type(IERC165).interfaceId;
+    error ReentrancyGuardReentrantCall();
+
+    modifier nonReentrant() {
+        if (_status == ENTERED) revert ReentrancyGuardReentrantCall();
+        _status = ENTERED;
+        _;
+        _status = NOT_ENTERED;
     }
 }
 
-interface IAccessControl {
-    error AccessControlUnauthorizedAccount(address account, bytes32 neededRole);
-    error AccessControlBadConfirmation();
-
-    event RoleAdminChanged(bytes32 indexed role, bytes32 indexed previousAdminRole, bytes32 indexed newAdminRole);
-    event RoleGranted(bytes32 indexed role, address indexed account, address indexed sender);
-    event RoleRevoked(bytes32 indexed role, address indexed account, address indexed sender);
-
-    function hasRole(bytes32 role, address account) external view returns (bool);
-    function getRoleAdmin(bytes32 role) external view returns (bytes32);
-    function grantRole(bytes32 role, address account) external;
-    function revokeRole(bytes32 role, address account) external;
-    function renounceRole(bytes32 role, address callerConfirmation) external;
-}
-
-abstract contract AccessControl is Context, IAccessControl, ERC165 {
+abstract contract AccessControl is Context {
     struct RoleData {
         mapping(address account => bool) hasRole;
         bytes32 adminRole;
@@ -51,27 +71,20 @@ abstract contract AccessControl is Context, IAccessControl, ERC165 {
 
     bytes32 public constant DEFAULT_ADMIN_ROLE = 0x00;
 
-    modifier onlyRole(bytes32 role) {
-        _checkRole(role);
-        _;
-    }
+    event RoleAdminChanged(bytes32 indexed role, bytes32 indexed previousAdminRole, bytes32 indexed newAdminRole);
+    event RoleGranted(bytes32 indexed role, address indexed account, address indexed sender);
+    event RoleRevoked(bytes32 indexed role, address indexed account, address indexed sender);
 
-    function supportsInterface(bytes4 interfaceId) public view virtual override returns (bool) {
-        return interfaceId == type(IAccessControl).interfaceId || super.supportsInterface(interfaceId);
+    error AccessControlUnauthorizedAccount(address account, bytes32 neededRole);
+    error AccessControlBadConfirmation();
+
+    modifier onlyRole(bytes32 role) {
+        _checkRole(role, _msgSender());
+        _;
     }
 
     function hasRole(bytes32 role, address account) public view virtual returns (bool) {
         return _roles[role].hasRole[account];
-    }
-
-    function _checkRole(bytes32 role) internal view virtual {
-        _checkRole(role, _msgSender());
-    }
-
-    function _checkRole(bytes32 role, address account) internal view virtual {
-        if (!hasRole(role, account)) {
-            revert AccessControlUnauthorizedAccount(account, role);
-        }
     }
 
     function getRoleAdmin(bytes32 role) public view virtual returns (bytes32) {
@@ -87,16 +100,14 @@ abstract contract AccessControl is Context, IAccessControl, ERC165 {
     }
 
     function renounceRole(bytes32 role, address callerConfirmation) public virtual {
-        if (callerConfirmation != _msgSender()) {
-            revert AccessControlBadConfirmation();
-        }
+        if (callerConfirmation != _msgSender()) revert AccessControlBadConfirmation();
         _revokeRole(role, callerConfirmation);
     }
 
-    function _setRoleAdmin(bytes32 role, bytes32 adminRole) internal virtual {
-        bytes32 previousAdminRole = getRoleAdmin(role);
-        _roles[role].adminRole = adminRole;
-        emit RoleAdminChanged(role, previousAdminRole, adminRole);
+    function _checkRole(bytes32 role, address account) internal view virtual {
+        if (!hasRole(role, account)) {
+            revert AccessControlUnauthorizedAccount(account, role);
+        }
     }
 
     function _grantRole(bytes32 role, address account) internal virtual returns (bool) {
@@ -118,119 +129,33 @@ abstract contract AccessControl is Context, IAccessControl, ERC165 {
     }
 }
 
-abstract contract Pausable is Context {
-    bool private _paused;
-
-    event Paused(address account);
-    event Unpaused(address account);
-
-    error EnforcedPause();
-    error ExpectedPause();
-
-    modifier whenNotPaused() {
-        _requireNotPaused();
-        _;
-    }
-
-    modifier whenPaused() {
-        _requirePaused();
-        _;
-    }
-
-    function paused() public view virtual returns (bool) {
-        return _paused;
-    }
-
-    function _requireNotPaused() internal view virtual {
-        if (paused()) {
-            revert EnforcedPause();
-        }
-    }
-
-    function _requirePaused() internal view virtual {
-        if (!paused()) {
-            revert ExpectedPause();
-        }
-    }
-
-    function _pause() internal virtual whenNotPaused {
-        _paused = true;
-        emit Paused(_msgSender());
-    }
-
-    function _unpause() internal virtual whenPaused {
-        _paused = false;
-        emit Unpaused(_msgSender());
-    }
-}
-
-abstract contract ReentrancyGuard {
-    uint256 private constant NOT_ENTERED = 1;
-    uint256 private constant ENTERED = 2;
-
-    uint256 private _status;
-
-    error ReentrancyGuardReentrantCall();
-
-    constructor() {
-        _status = NOT_ENTERED;
-    }
-
-    modifier nonReentrant() {
-        _nonReentrantBefore();
-        _;
-        _nonReentrantAfter();
-    }
-
-    function _nonReentrantBefore() private {
-        if (_status == ENTERED) {
-            revert ReentrancyGuardReentrantCall();
-        }
-        _status = ENTERED;
-    }
-
-    function _nonReentrantAfter() private {
-        _status = NOT_ENTERED;
-    }
-}
-
 library Math {
-    error MathOverflowedMulDiv();
-
     function mulDiv(uint256 x, uint256 y, uint256 denominator) internal pure returns (uint256 result) {
         unchecked {
             uint256 prod0;
             uint256 prod1;
-            assembly ("memory-safe") {
+            assembly {
                 let mm := mulmod(x, y, not(0))
                 prod0 := mul(x, y)
                 prod1 := sub(sub(mm, prod0), lt(mm, prod0))
             }
-
             if (prod1 == 0) {
                 return prod0 / denominator;
             }
-
-            if (denominator <= prod1) {
-                revert MathOverflowedMulDiv();
-            }
-
+            require(denominator > prod1, "Math: mulDiv overflow");
             uint256 remainder;
-            assembly ("memory-safe") {
+            assembly {
                 remainder := mulmod(x, y, denominator)
                 prod1 := sub(prod1, gt(remainder, prod0))
                 prod0 := sub(prod0, remainder)
             }
-
             uint256 twos = denominator & (~denominator + 1);
-            assembly ("memory-safe") {
+            assembly {
                 denominator := div(denominator, twos)
                 prod0 := div(prod0, twos)
                 twos := add(div(sub(0, twos), twos), 1)
             }
-
             prod0 |= prod1 * twos;
-
             uint256 inverse = (3 * denominator) ^ 2;
             inverse *= 2 - denominator * inverse;
             inverse *= 2 - denominator * inverse;
@@ -238,47 +163,14 @@ library Math {
             inverse *= 2 - denominator * inverse;
             inverse *= 2 - denominator * inverse;
             inverse *= 2 - denominator * inverse;
-
             result = prod0 * inverse;
             return result;
         }
     }
 
     function sqrt(uint256 a) internal pure returns (uint256) {
-        if (a == 0) {
-            return 0;
-        }
-
-        uint256 result = 1;
-        uint256 x = a;
-        if (x >> 128 > 0) {
-            x >>= 128;
-            result <<= 64;
-        }
-        if (x >> 64 > 0) {
-            x >>= 64;
-            result <<= 32;
-        }
-        if (x >> 32 > 0) {
-            x >>= 32;
-            result <<= 16;
-        }
-        if (x >> 16 > 0) {
-            x >>= 16;
-            result <<= 8;
-        }
-        if (x >> 8 > 0) {
-            x >>= 8;
-            result <<= 4;
-        }
-        if (x >> 4 > 0) {
-            x >>= 4;
-            result <<= 2;
-        }
-        if (x >> 2 > 0) {
-            result <<= 1;
-        }
-
+        if (a == 0) return 0;
+        uint256 result = 1 << (log2(a) >> 1);
         unchecked {
             result = (result + a / result) >> 1;
             result = (result + a / result) >> 1;
@@ -288,27 +180,51 @@ library Math {
             result = (result + a / result) >> 1;
             result = (result + a / result) >> 1;
             uint256 roundedDownResult = a / result;
-            return result < roundedDownResult ? result : roundedDownResult;
+            return result >= roundedDownResult ? roundedDownResult : result;
         }
+    }
+
+    function log2(uint256 value) internal pure returns (uint256) {
+        uint256 result = 0;
+        unchecked {
+            if (value >> 128 > 0) { value >>= 128; result += 128; }
+            if (value >> 64 > 0) { value >>= 64; result += 64; }
+            if (value >> 32 > 0) { value >>= 32; result += 32; }
+            if (value >> 16 > 0) { value >>= 16; result += 16; }
+            if (value >> 8 > 0) { value >>= 8; result += 8; }
+            if (value >> 4 > 0) { value >>= 4; result += 4; }
+            if (value >> 2 > 0) { value >>= 2; result += 2; }
+            if (value >> 1 > 0) { result += 1; }
+        }
+        return result;
     }
 }
 
-// ============================================================
-// SECTION 2: LAYER-1 & MODULAR PLUGIN INTERFACES
-// ============================================================
+// ============================================================================
+// Layer 1 & Modular Plugin Interfaces (MR-GOV-SPEC-001 Core Kernel)
+// ============================================================================
 
 interface ICitizenshipLevelProvider {
     function getCitizenLevel(address user) external view returns (uint8);
 }
 
 interface IProposalRuleHook {
+    function resolveVotingPeriod(
+        address proposer,
+        uint8 proposerLevel,
+        uint8 targetLevel,
+        bool isSettlementLiberation,
+        uint256 settlementRadiusMeters,
+        uint256 requestedVotingPeriod
+    ) external view returns (uint256);
+
     function onProposalCreated(
         uint256 proposalId,
         address proposer,
         uint8 proposerLevel,
-        uint8 proposalType,
         uint8 targetLevel,
-        uint256 settlementRadius,
+        bool isSettlementLiberation,
+        uint256 settlementRadiusMeters,
         uint256 multiplierBps
     ) external;
 
@@ -316,556 +232,279 @@ interface IProposalRuleHook {
         uint256 proposalId,
         address voter,
         uint8 voterLevel,
-        uint256 amountScaled,
-        uint256 effectiveImpactScaled,
-        bool support
+        bool support,
+        uint256 amountConsumedScaled,
+        uint256 effectiveImpactScaled
     ) external;
 
     function onProposalExecuted(
         uint256 proposalId,
-        uint8 proposalType,
-        uint256 settlementRadius
+        address executor,
+        bool isSettlementLiberation,
+        uint256 settlementRadiusMeters
     ) external;
 }
 
 interface IQuorumCalculator {
     function calculateQuorum(
-        uint8 proposalType,
+        uint8 proposerLevel,
         uint8 targetLevel,
-        uint256 fallbackQuorumScaled
+        bool isSettlementLiberation,
+        uint256 baseQuorumScaled
     ) external view returns (uint256);
 }
 
 interface IHadETasarMarket {
-    function isActiveMarket() external view returns (bool);
+    function onLeaseSettled(address citizen, uint256 amountScaled, uint256 expiresAt) external;
 }
 
 interface IJudicialModule {
-    function isActiveJudicialModule() external view returns (bool);
+    function onAppealResolved(address citizen, bool unfrozen, uint256 newPenaltyBps) external;
 }
 
-// ============================================================
-// SECTION 3: HAD-E-TASAR CORE KERNEL (MR-GOV-SPEC-001)
-// ============================================================
+// ============================================================================
+// HadETasarEngine Core Kernel v2.2 (MR-GOV-SPEC-001)
+// ============================================================================
 
-/**
- * @title HadETasarEngine
- * @notice Standalone Plugin-Based Core Kernel for MetaRang Multiverse On-Chain Governance.
- * @dev Implements MR-GOV-SPEC-001 with 14-tier matrix, 60s citizen / 24h guest cooldowns,
- *      dual recharge mechanics, For/Against voting, Quorum + Timelock enforcement,
- *      Level-13 settlement liberation, quadratic helper, and 4 optional plugin hooks.
- */
 contract HadETasarEngine is AccessControl, Pausable, ReentrancyGuard {
-    bytes32 public constant PAUSER_ROLE = keccak256("PAUSER_ROLE");
-    bytes32 public constant GUARDIAN_ROLE = keccak256("GUARDIAN_ROLE");
     bytes32 public constant EXECUTOR_ROLE = keccak256("EXECUTOR_ROLE");
+    bytes32 public constant GUARDIAN_ROLE = keccak256("GUARDIAN_ROLE");
+    bytes32 public constant PAUSER_ROLE = keccak256("PAUSER_ROLE");
     bytes32 public constant MARKET_ROLE = keccak256("MARKET_ROLE");
     bytes32 public constant JUDICIAL_ROLE = keccak256("JUDICIAL_ROLE");
 
     uint256 public constant SCALE = 1e6;
     uint256 public constant BPS_DENOMINATOR = 10_000;
-    uint256 public constant MAX_MULTIPLIER_BPS = 50_000;
+    uint256 public constant MAX_MULTIPLIER_BPS = 50_000; // 5.0x max
+
     uint256 public constant COOLDOWN_SECONDS = 60;
-    uint256 public constant GUEST_COOLDOWN_SECONDS = 86_400; // 24 hours for Level 0 (1 vote/day)
-    uint256 public constant RECHARGE_CYCLE_SECONDS = 86_400; // 24 hours
-    uint256 public constant RECHARGE_CYCLE_MINUTES = 1_440;  // 24 hours in minutes
+    uint256 public constant GUEST_COOLDOWN_SECONDS = 86_400;
+    uint256 public constant RECHARGE_CYCLE_SECONDS = 86_400;
+    uint256 public constant RECHARGE_CYCLE_MINUTES = 1_440;
 
-    uint256 public constant MIN_VOTING_PERIOD = 1 hours;
-    uint256 public constant MAX_VOTING_PERIOD = 14 days;
-    uint256 public constant MIN_TIMELOCK_DELAY = 1 hours;
-    uint256 public constant MAX_TIMELOCK_DELAY = 30 days;
-
-    uint8 public constant MAX_TIER = 13;
     uint256 public constant MIN_SETTLEMENT_RADIUS = 66;
     uint256 public constant MAX_SETTLEMENT_RADIUS = 696;
 
-    // Layer-1 Provider & Optional Layer-2 Plugins
-    ICitizenshipLevelProvider public levelProvider;
-    IProposalRuleHook public proposalRuleHook;
-    IQuorumCalculator public quorumCalculator;
-    IHadETasarMarket public marketModule;
-    IJudicialModule public judicialModule;
+    uint256 public constant MIN_VOTING_PERIOD = 1 hours;
+    uint256 public constant MAX_VOTING_PERIOD = 60 days;
+    uint256 public constant MIN_TIMELOCK_DELAY = 1 hours;
+    uint256 public constant MAX_TIMELOCK_DELAY = 30 days;
 
-    uint256 public votingPeriod = 3 days;
-    uint256 public timelockDelay = 24 hours;
-    uint256 public nextProposalId = 1;
+    uint256 public constant MAX_ACTIVE_LEASES = 16;
+    uint8 public constant MAX_TIER = 13;
 
-    /// @dev 14-tier maximum Had-e-Tasar capacity matrix (unscaled base units)
-    uint256[14] private _tierMaxCapacity;
+    uint256[14] private _tierMaxCapacity = [
+        1 * SCALE,      // Level 0: Non-Citizen (Guest)
+        1 * SCALE,      // Level 1: Newcomer
+        3 * SCALE,      // Level 2: Journalist
+        8 * SCALE,      // Level 3: Contributor
+        18 * SCALE,     // Level 4: Developer
+        36 * SCALE,     // Level 5: Inspector
+        76 * SCALE,     // Level 6: Merchant
+        166 * SCALE,    // Level 7: Lawyer
+        366 * SCALE,    // Level 8: City Council
+        796 * SCALE,    // Level 9: Mayor
+        1_696 * SCALE,  // Level 10: Governor
+        3_696 * SCALE,  // Level 11: Judge L1
+        7_896 * SCALE,  // Level 12: Judge L2
+        16_896 * SCALE  // Level 13: Judge L3 (Dadgozar)
+    ];
 
     struct CitizenAccount {
-        uint256 balanceScaled;       // Native H_i(t) scaled by 1e6
-        uint256 leasedBalanceScaled; // Temporary leased/traded H_i(t) via MARKET_ROLE
-        uint256 leaseExpiresAt;      // Expiration timestamp for leased balance (0 = no expiry)
-        uint256 lastUpdate;          // Timestamp of last native balance sync
-        uint256 lastConsumeTime;     // Timestamp of last consumption
-        uint256 depletedAt;          // Non-zero when native balance hit 0 (triggers linear minute recharge)
-        uint16 penaltyBps;           // Judicial penalty reduction in BPS (0..10000; 0 = none)
+        uint256 storedBalanceScaled;
+        uint256 lastUpdate;
+        uint256 lastActionAt;
+        uint256 depletedAt;
         bool initialized;
         bool frozen;
+        uint256 penaltyBps;
     }
 
-    enum ProposalType {
-        Standard,
-        SettlementLiberation
+    struct LeaseTranche {
+        uint256 amountScaled;
+        uint256 expiresAt;
     }
 
     struct Proposal {
         uint256 id;
         address proposer;
-        ProposalType proposalType;
-        uint8 targetLevel;            // Must be >= proposer level
-        uint256 settlementRadius;     // Only for Level 13 SettlementLiberation (66..696 meters)
-        uint256 multiplierBps;        // Consumption/impact multiplier in BPS (10000 = 1.0x)
-        uint256 quorumRequiredScaled; // Minimum total weighted votes (For + Against) scaled by 1e6
-        uint256 forVotes;             // Scaled by 1e6
-        uint256 againstVotes;         // Scaled by 1e6
+        uint8 proposerLevel;
+        uint8 targetLevel;
+        uint256 multiplierBps;
+        uint256 quorumRequiredScaled;
+        uint256 forVotesScaled;
+        uint256 againstVotesScaled;
         uint256 createdAt;
-        uint256 votingEndsAt;         // createdAt + votingPeriod
-        uint256 executableAt;         // votingEndsAt + timelockDelay
+        uint256 votingEndsAt;
+        uint256 executableAt;
+        bool isSettlementLiberation;
+        uint256 settlementRadiusMeters;
         bool executed;
-        bytes32 metadataHash;         // IPFS / spec hash
     }
 
+    ICitizenshipLevelProvider public levelProvider;
+    IProposalRuleHook public proposalRuleHook;
+    IQuorumCalculator public quorumCalculator;
+    address public marketModule;
+    address public judicialModule;
+
+    uint256 public defaultVotingPeriod;
+    uint256 public defaultTimelockDelay;
+    uint256 public proposalCount;
+
     mapping(address => CitizenAccount) private _accounts;
+    mapping(address => LeaseTranche[]) private _leaseTranches;
     mapping(uint256 => Proposal) private _proposals;
     mapping(uint256 => mapping(address => bool)) public hasVoted;
 
-    error ZeroAddress();
-    error InvalidTier(uint8 tier);
-    error InvalidPluginModule(address module);
-    error AccountFrozen(address user);
-    error CooldownActive(uint256 availableAt);
-    error InsufficientHadETasar(uint256 requested, uint256 available);
-    error ZeroAmount();
-    error SelfLeaseNotAllowed();
-    error InvalidQuorum();
-    error InvalidMultiplier(uint256 multiplierBps);
-    error InvalidPenaltyBps(uint16 penaltyBps);
-    error InvalidDelayBounds(uint256 value, uint256 minAllowed, uint256 maxAllowed);
-    error UnauthorizedTargetLevel(uint8 proposerLevel, uint8 targetLevel);
-    error DadgozarOnly(uint8 callerLevel);
-    error InvalidSettlementRadius(uint256 radius);
-    error ProposalNotFound(uint256 proposalId);
-    error VotingEnded(uint256 votingEndsAt);
-    error AlreadyVoted(uint256 proposalId, address voter);
-    error TimelockNotExpired(uint256 executableAt);
-    error QuorumNotReached(uint256 totalVotes, uint256 quorumRequired);
-    error ProposalDefeated(uint256 forVotes, uint256 againstVotes);
-    error ProposalAlreadyExecuted(uint256 proposalId);
+    event LevelProviderUpdated(address indexed previousProvider, address indexed newProvider);
+    event ProposalRuleHookUpdated(address indexed previousHook, address indexed newHook);
+    event QuorumCalculatorUpdated(address indexed previousCalculator, address indexed newCalculator);
+    event MarketModuleUpdated(address indexed previousModule, address indexed newModule);
+    event JudicialModuleUpdated(address indexed previousModule, address indexed newModule);
+    event GovernanceDelaysUpdated(uint256 votingPeriod, uint256 timelockDelay);
 
-    event LevelProviderUpdated(address indexed oldProvider, address indexed newProvider);
-    event ProposalRuleHookUpdated(address indexed oldHook, address indexed newHook);
-    event QuorumCalculatorUpdated(address indexed oldCalculator, address indexed newCalculator);
-    event MarketModuleUpdated(address indexed oldMarket, address indexed newMarket);
-    event JudicialModuleUpdated(address indexed oldJudicial, address indexed newJudicial);
-    event VotingPeriodUpdated(uint256 oldPeriod, uint256 newPeriod);
-    event TimelockDelayUpdated(uint256 oldDelay, uint256 newDelay);
-    event CitizenFreezeUpdated(address indexed citizen, bool frozen);
-    event CitizenUnfrozenByJudiciary(address indexed citizen, uint256 indexed caseId, address indexed module);
-    event JudicialPenaltyUpdated(address indexed citizen, uint16 penaltyBps, uint256 indexed caseId, address indexed module);
-    event CapacityLeased(
-        address indexed lessor,
-        address indexed lessee,
-        uint256 amountScaled,
-        uint256 leaseExpiresAt,
-        address indexed market
-    );
-    event LeaseRevoked(address indexed lessee, uint256 clearedAmountScaled, address indexed market);
-    event HadETasarConsumed(
-        address indexed citizen,
-        uint256 indexed proposalId,
-        bool support,
-        uint256 amountConsumedScaled,
-        uint256 effectiveImpactScaled,
-        uint256 remainingScaled
-    );
     event ProposalCreated(
         uint256 indexed proposalId,
         address indexed proposer,
-        ProposalType proposalType,
+        uint8 proposerLevel,
         uint8 targetLevel,
-        uint256 settlementRadius,
         uint256 multiplierBps,
         uint256 quorumRequiredScaled,
         uint256 votingEndsAt,
-        uint256 executableAt
+        uint256 executableAt,
+        bool isSettlementLiberation,
+        uint256 settlementRadiusMeters
     );
-    event ProposalExecuted(uint256 indexed proposalId, address indexed executor);
 
-    /**
-     * @param admin_ Governance admin address (Gnosis Safe 2-of-3 on Arbitrum One).
-     * @param levelProvider_ Layer-1 Citizenship level provider contract address.
-     */
-    constructor(address admin_, address levelProvider_) {
-        if (admin_ == address(0) || levelProvider_ == address(0)) revert ZeroAddress();
+    event HadETasarConsumed(
+        uint256 indexed proposalId,
+        address indexed voter,
+        uint8 voterLevel,
+        bool support,
+        uint256 amountConsumedScaled,
+        uint256 leasedUsedScaled,
+        uint256 nativeUsedScaled,
+        uint256 effectiveImpactScaled,
+        uint256 remainingNativeScaled
+    );
+
+    event ProposalExecuted(uint256 indexed proposalId, address indexed executor);
+    event CitizenFreezeUpdated(address indexed citizen, bool frozen, address indexed actor);
+    event CitizenPenaltyUpdated(address indexed citizen, uint256 penaltyBps, address indexed actor);
+    event CapacityLeased(address indexed citizen, uint256 addedScaled, uint256 totalLeasedScaled, uint256 expiresAt);
+    event LeaseRevoked(address indexed citizen, uint256 revokedScaled);
+
+    error ZeroAddress();
+    error InvalidCitizenLevel(uint8 level);
+    error CitizenFrozen(address citizen);
+    error CooldownActive(uint256 nextAllowedTimestamp);
+    error InsufficientHadETasar(uint256 availableScaled, uint256 requiredScaled);
+    error ZeroAmount();
+    error InvalidMultiplier(uint256 multiplierBps);
+    error InvalidPenaltyBps(uint256 penaltyBps);
+    error InvalidDelayBounds();
+    error InvalidLeaseDuration();
+    error MaxActiveLeasesReached(uint256 maxLeases);
+    error UnauthorizedTargetLevel(uint8 proposerLevel, uint8 targetLevel);
+    error DadgozarOnly(uint8 actualLevel);
+    error InvalidSettlementRadius(uint256 radiusMeters);
+    error ProposalNotFound(uint256 proposalId);
+    error AlreadyVoted(uint256 proposalId, address voter);
+    error VotingEnded(uint256 proposalId);
+    error TimelockNotExpired(uint256 executableAt);
+    error ProposalAlreadyExecuted(uint256 proposalId);
+    error QuorumNotReached(uint256 totalVotesScaled, uint256 quorumRequiredScaled);
+    error ProposalDefeated(uint256 forVotesScaled, uint256 againstVotesScaled);
+
+    constructor(
+        address safeAdmin_,
+        address levelProvider_,
+        uint256 votingPeriod_,
+        uint256 timelockDelay_
+    ) {
+        if (safeAdmin_ == address(0) || levelProvider_ == address(0)) revert ZeroAddress();
+        if (
+            votingPeriod_ < MIN_VOTING_PERIOD ||
+            votingPeriod_ > MAX_VOTING_PERIOD ||
+            timelockDelay_ < MIN_TIMELOCK_DELAY ||
+            timelockDelay_ > MAX_TIMELOCK_DELAY
+        ) {
+            revert InvalidDelayBounds();
+        }
+
+        _grantRole(DEFAULT_ADMIN_ROLE, safeAdmin_);
+        _grantRole(EXECUTOR_ROLE, safeAdmin_);
+        _grantRole(GUARDIAN_ROLE, safeAdmin_);
+        _grantRole(PAUSER_ROLE, safeAdmin_);
 
         levelProvider = ICitizenshipLevelProvider(levelProvider_);
+        defaultVotingPeriod = votingPeriod_;
+        defaultTimelockDelay = timelockDelay_;
 
-        _grantRole(DEFAULT_ADMIN_ROLE, admin_);
-        _grantRole(PAUSER_ROLE, admin_);
-        _grantRole(GUARDIAN_ROLE, admin_);
-        _grantRole(EXECUTOR_ROLE, admin_);
-
-        // MR-GOV-SPEC-001 Section 3: 14-Tier Governance Hierarchy
-        _tierMaxCapacity = [
-            1,      // Level 0: Non-Citizen (Guest)
-            1,      // Level 1: Newcomer
-            3,      // Level 2: Journalist
-            8,      // Level 3: Contributor
-            18,     // Level 4: Developer
-            36,     // Level 5: Inspector
-            76,     // Level 6: Merchant
-            166,    // Level 7: Lawyer
-            366,    // Level 8: City Council
-            796,    // Level 9: Mayor
-            1696,   // Level 10: Governor
-            3696,   // Level 11: Judge Level 1
-            7896,   // Level 12: Judge Level 2
-            16896   // Level 13: Judge Level 3 (Dadgozar)
-        ];
+        emit LevelProviderUpdated(address(0), levelProvider_);
+        emit GovernanceDelaysUpdated(votingPeriod_, timelockDelay_);
     }
 
-    // ------------------------------------------------------------
-    // View Functions — Capacity, Proposal, Recharge & Quadratic Helper
-    // ------------------------------------------------------------
-
-    function getTierMaxCapacity(uint8 tier) external view returns (uint256) {
-        if (tier > MAX_TIER) revert InvalidTier(tier);
-        return _tierMaxCapacity[tier];
-    }
-
-    function getProposal(uint256 proposalId) external view returns (Proposal memory) {
-        return _proposals[proposalId];
-    }
-
-    function getNativeHadETasar(address citizen) public view returns (uint256) {
-        uint8 tier = _getValidatedTier(citizen);
-        uint256 maxCapScaled = _tierMaxCapacity[tier] * SCALE;
-
-        CitizenAccount storage acc = _accounts[citizen];
-        if (!acc.initialized) {
-            return maxCapScaled;
-        }
-
-        uint256 current = acc.balanceScaled;
-        if (current >= maxCapScaled) {
-            return maxCapScaled;
-        }
-
-        uint256 recharged;
-        if (acc.depletedAt != 0) {
-            // Full depletion mode: linear whole-minute recharge from depletion timestamp
-            uint256 elapsedMinutes = (block.timestamp - acc.depletedAt) / 60;
-            // slither-disable-next-line divide-before-multiply
-            recharged = Math.mulDiv(maxCapScaled, elapsedMinutes, RECHARGE_CYCLE_MINUTES);
-        } else {
-            // Gradual depletion mode: proportional 24-hour cycle recharge
-            uint256 elapsedSeconds = block.timestamp - acc.lastUpdate;
-            recharged = Math.mulDiv(maxCapScaled, elapsedSeconds, RECHARGE_CYCLE_SECONDS);
-        }
-
-        uint256 updated = current + recharged;
-        return updated > maxCapScaled ? maxCapScaled : updated;
-    }
-
-    function getLeasedHadETasar(address citizen) external view returns (uint256 amountScaled, uint256 expiresAt) {
-        CitizenAccount storage acc = _accounts[citizen];
-        if (acc.leaseExpiresAt != 0 && block.timestamp > acc.leaseExpiresAt) {
-            return (0, 0);
-        }
-        return (acc.leasedBalanceScaled, acc.leaseExpiresAt);
-    }
-
-    function getCurrentHadETasar(address citizen) public view returns (uint256) {
-        return getNativeHadETasar(citizen) + _getActiveLeasedBalance(citizen);
-    }
-
-    function calculateQuadraticWeight(uint256 stakeAmount) external pure returns (uint256) {
-        return Math.sqrt(stakeAmount);
-    }
-
-    function isFrozen(address citizen) external view returns (bool) {
-        return _accounts[citizen].frozen;
-    }
-
-    function getPenaltyBps(address citizen) external view returns (uint16) {
-        return _accounts[citizen].penaltyBps;
-    }
-
-    // ------------------------------------------------------------
-    // Governance Proposals (RBAC Rules + Plugin Hooks)
-    // ------------------------------------------------------------
-
-    function createProposal(
-        uint8 targetLevel,
-        uint256 multiplierBps,
-        uint256 quorumRequiredScaled,
-        bytes32 metadataHash
-    ) external whenNotPaused nonReentrant returns (uint256 proposalId) {
-        if (_accounts[msg.sender].frozen) revert AccountFrozen(msg.sender);
-        if (targetLevel > MAX_TIER) revert InvalidTier(targetLevel);
-        if (multiplierBps == 0 || multiplierBps > MAX_MULTIPLIER_BPS) revert InvalidMultiplier(multiplierBps);
-
-        uint8 proposerLevel = _getValidatedTier(msg.sender);
-        if (targetLevel < proposerLevel) {
-            revert UnauthorizedTargetLevel(proposerLevel, targetLevel);
-        }
-
-        uint256 finalQuorum = _resolveQuorum(ProposalType.Standard, targetLevel, quorumRequiredScaled);
-        proposalId = _storeProposal(
-            ProposalType.Standard,
-            targetLevel,
-            0,
-            multiplierBps,
-            finalQuorum,
-            metadataHash
-        );
-
-        _emitProposalCreated(proposalId);
-        _notifyProposalCreated(proposalId, proposerLevel);
-    }
-
-    function createSettlementLiberationProposal(
-        uint256 radiusMeters,
-        uint256 multiplierBps,
-        uint256 quorumRequiredScaled,
-        bytes32 metadataHash
-    ) external whenNotPaused nonReentrant returns (uint256 proposalId) {
-        if (_accounts[msg.sender].frozen) revert AccountFrozen(msg.sender);
-        if (multiplierBps == 0 || multiplierBps > MAX_MULTIPLIER_BPS) revert InvalidMultiplier(multiplierBps);
-
-        uint8 proposerLevel = _getValidatedTier(msg.sender);
-        if (proposerLevel != MAX_TIER) revert DadgozarOnly(proposerLevel);
-
-        if (radiusMeters < MIN_SETTLEMENT_RADIUS || radiusMeters > MAX_SETTLEMENT_RADIUS) {
-            revert InvalidSettlementRadius(radiusMeters);
-        }
-
-        uint256 finalQuorum = _resolveQuorum(ProposalType.SettlementLiberation, MAX_TIER, quorumRequiredScaled);
-        proposalId = _storeProposal(
-            ProposalType.SettlementLiberation,
-            MAX_TIER,
-            radiusMeters,
-            multiplierBps,
-            finalQuorum,
-            metadataHash
-        );
-
-        _emitProposalCreated(proposalId);
-        _notifyProposalCreated(proposalId, proposerLevel);
-    }
-
-    // ------------------------------------------------------------
-    // Had-e-Tasar Consumption, Voting & Execution
-    // ------------------------------------------------------------
-
-    function castVote(uint256 proposalId, uint256 amountScaled, bool support)
-        external
-        whenNotPaused
-        nonReentrant
-    {
-        if (amountScaled == 0) revert ZeroAmount();
-
-        uint8 voterLevel = _validateVoteEligibility(proposalId, msg.sender);
-        uint256 remainingScaled = _consumeCapacity(msg.sender, amountScaled);
-        uint256 effectiveImpactScaled = _recordVote(proposalId, msg.sender, amountScaled, support);
-
-        emit HadETasarConsumed(
-            msg.sender,
-            proposalId,
-            support,
-            amountScaled,
-            effectiveImpactScaled,
-            remainingScaled
-        );
-
-        _notifyVoteCast(proposalId, msg.sender, voterLevel, amountScaled, effectiveImpactScaled, support);
-    }
-
-    function executeProposal(uint256 proposalId)
-        external
-        onlyRole(EXECUTOR_ROLE)
-        whenNotPaused
-        nonReentrant
-    {
-        Proposal storage prop = _proposals[proposalId];
-        if (prop.id == 0) revert ProposalNotFound(proposalId);
-        if (prop.executed) revert ProposalAlreadyExecuted(proposalId);
-        if (block.timestamp < prop.executableAt) revert TimelockNotExpired(prop.executableAt);
-
-        uint256 totalVotes = prop.forVotes + prop.againstVotes;
-        if (totalVotes < prop.quorumRequiredScaled) {
-            revert QuorumNotReached(totalVotes, prop.quorumRequiredScaled);
-        }
-        if (prop.forVotes <= prop.againstVotes) {
-            revert ProposalDefeated(prop.forVotes, prop.againstVotes);
-        }
-
-        prop.executed = true;
-        emit ProposalExecuted(proposalId, msg.sender);
-
-        if (address(proposalRuleHook) != address(0)) {
-            proposalRuleHook.onProposalExecuted(proposalId, uint8(prop.proposalType), prop.settlementRadius);
-        }
-    }
-
-    // ------------------------------------------------------------
-    // Market Module Entrypoints (MARKET_ROLE)
-    // ------------------------------------------------------------
-
-    function marketLeaseCapacity(
-        address lessor,
-        address lessee,
-        uint256 amountScaled,
-        uint256 durationSeconds
-    ) external onlyRole(MARKET_ROLE) whenNotPaused nonReentrant {
-        if (lessor == address(0) || lessee == address(0)) revert ZeroAddress();
-        if (lessor == lessee) revert SelfLeaseNotAllowed();
-        if (amountScaled == 0) revert ZeroAmount();
-
-        CitizenAccount storage lessorAcc = _accounts[lessor];
-        CitizenAccount storage lesseeAcc = _accounts[lessee];
-        if (lessorAcc.frozen) revert AccountFrozen(lessor);
-        if (lesseeAcc.frozen) revert AccountFrozen(lessee);
-
-        uint256 lessorNative = getNativeHadETasar(lessor);
-        if (amountScaled > lessorNative) {
-            revert InsufficientHadETasar(amountScaled, lessorNative);
-        }
-
-        uint256 remainingNative = lessorNative - amountScaled;
-        lessorAcc.initialized = true;
-        lessorAcc.balanceScaled = remainingNative;
-        lessorAcc.lastUpdate = block.timestamp;
-        lessorAcc.depletedAt = remainingNative == 0 ? block.timestamp : 0;
-
-        if (lesseeAcc.leaseExpiresAt != 0 && block.timestamp > lesseeAcc.leaseExpiresAt) {
-            lesseeAcc.leasedBalanceScaled = 0;
-            lesseeAcc.leaseExpiresAt = 0;
-        }
-
-        lesseeAcc.leasedBalanceScaled += amountScaled;
-        if (durationSeconds > 0) {
-            uint256 newExpiry = block.timestamp + durationSeconds;
-            if (newExpiry > lesseeAcc.leaseExpiresAt) {
-                lesseeAcc.leaseExpiresAt = newExpiry;
-            }
-        }
-
-        emit CapacityLeased(lessor, lessee, amountScaled, lesseeAcc.leaseExpiresAt, msg.sender);
-    }
-
-    function marketRevokeLease(address lessee) external onlyRole(MARKET_ROLE) whenNotPaused nonReentrant {
-        if (lessee == address(0)) revert ZeroAddress();
-        CitizenAccount storage acc = _accounts[lessee];
-        uint256 cleared = acc.leasedBalanceScaled;
-        acc.leasedBalanceScaled = 0;
-        acc.leaseExpiresAt = 0;
-        emit LeaseRevoked(lessee, cleared, msg.sender);
-    }
-
-    // ------------------------------------------------------------
-    // Judicial Module Entrypoints (JUDICIAL_ROLE — Judges Levels 11..13)
-    // ------------------------------------------------------------
-
-    function judicialUnfreeze(address citizen, uint256 caseId) external onlyRole(JUDICIAL_ROLE) whenNotPaused {
-        if (citizen == address(0)) revert ZeroAddress();
-        _accounts[citizen].frozen = false;
-        emit CitizenUnfrozenByJudiciary(citizen, caseId, msg.sender);
-        emit CitizenFreezeUpdated(citizen, false);
-    }
-
-    function judicialSetPenalty(address citizen, uint16 penaltyBps, uint256 caseId)
-        external
-        onlyRole(JUDICIAL_ROLE)
-        whenNotPaused
-    {
-        if (citizen == address(0)) revert ZeroAddress();
-        if (penaltyBps > BPS_DENOMINATOR) revert InvalidPenaltyBps(penaltyBps);
-        _accounts[citizen].penaltyBps = penaltyBps;
-        emit JudicialPenaltyUpdated(citizen, penaltyBps, caseId, msg.sender);
-    }
-
-    // ------------------------------------------------------------
-    // Security, Plugin Management & Administration (Safe 2-of-3)
-    // ------------------------------------------------------------
-
-    function setCitizenFreeze(address citizen, bool frozen) external onlyRole(GUARDIAN_ROLE) {
-        if (citizen == address(0)) revert ZeroAddress();
-        _accounts[citizen].frozen = frozen;
-        emit CitizenFreezeUpdated(citizen, frozen);
-    }
+    // ========================================================================
+    // Admin & Plugin Management (Gnosis Safe 2-of-3)
+    // ========================================================================
 
     function setLevelProvider(address newProvider) external onlyRole(DEFAULT_ADMIN_ROLE) {
         if (newProvider == address(0)) revert ZeroAddress();
-        address oldProvider = address(levelProvider);
+        address prev = address(levelProvider);
         levelProvider = ICitizenshipLevelProvider(newProvider);
-        emit LevelProviderUpdated(oldProvider, newProvider);
+        emit LevelProviderUpdated(prev, newProvider);
     }
 
     function setProposalRuleHook(address newHook) external onlyRole(DEFAULT_ADMIN_ROLE) {
-        address oldHook = address(proposalRuleHook);
+        address prev = address(proposalRuleHook);
         proposalRuleHook = IProposalRuleHook(newHook);
-        emit ProposalRuleHookUpdated(oldHook, newHook);
+        emit ProposalRuleHookUpdated(prev, newHook);
     }
 
     function setQuorumCalculator(address newCalculator) external onlyRole(DEFAULT_ADMIN_ROLE) {
-        address oldCalculator = address(quorumCalculator);
+        address prev = address(quorumCalculator);
         quorumCalculator = IQuorumCalculator(newCalculator);
-        emit QuorumCalculatorUpdated(oldCalculator, newCalculator);
+        emit QuorumCalculatorUpdated(prev, newCalculator);
     }
 
     function setMarketModule(address newMarket) external onlyRole(DEFAULT_ADMIN_ROLE) {
-        if (newMarket != address(0)) {
-            if (!IHadETasarMarket(newMarket).isActiveMarket()) {
-                revert InvalidPluginModule(newMarket);
-            }
+        address prev = marketModule;
+        if (prev != address(0)) {
+            _revokeRole(MARKET_ROLE, prev);
         }
-        address oldMarket = address(marketModule);
-        if (oldMarket != address(0)) {
-            _revokeRole(MARKET_ROLE, oldMarket);
-        }
-        marketModule = IHadETasarMarket(newMarket);
+        marketModule = newMarket;
         if (newMarket != address(0)) {
             _grantRole(MARKET_ROLE, newMarket);
         }
-        emit MarketModuleUpdated(oldMarket, newMarket);
+        emit MarketModuleUpdated(prev, newMarket);
     }
 
     function setJudicialModule(address newJudicial) external onlyRole(DEFAULT_ADMIN_ROLE) {
-        if (newJudicial != address(0)) {
-            if (!IJudicialModule(newJudicial).isActiveJudicialModule()) {
-                revert InvalidPluginModule(newJudicial);
-            }
+        address prev = judicialModule;
+        if (prev != address(0)) {
+            _revokeRole(JUDICIAL_ROLE, prev);
         }
-        address oldJudicial = address(judicialModule);
-        if (oldJudicial != address(0)) {
-            _revokeRole(JUDICIAL_ROLE, oldJudicial);
-        }
-        judicialModule = IJudicialModule(newJudicial);
+        judicialModule = newJudicial;
         if (newJudicial != address(0)) {
             _grantRole(JUDICIAL_ROLE, newJudicial);
         }
-        emit JudicialModuleUpdated(oldJudicial, newJudicial);
+        emit JudicialModuleUpdated(prev, newJudicial);
     }
 
-    function setVotingPeriod(uint256 newPeriod) external onlyRole(DEFAULT_ADMIN_ROLE) {
-        if (newPeriod < MIN_VOTING_PERIOD || newPeriod > MAX_VOTING_PERIOD) {
-            revert InvalidDelayBounds(newPeriod, MIN_VOTING_PERIOD, MAX_VOTING_PERIOD);
+    function setGovernanceDelays(uint256 votingPeriod_, uint256 timelockDelay_) external onlyRole(DEFAULT_ADMIN_ROLE) {
+        if (
+            votingPeriod_ < MIN_VOTING_PERIOD ||
+            votingPeriod_ > MAX_VOTING_PERIOD ||
+            timelockDelay_ < MIN_TIMELOCK_DELAY ||
+            timelockDelay_ > MAX_TIMELOCK_DELAY
+        ) {
+            revert InvalidDelayBounds();
         }
-        uint256 oldPeriod = votingPeriod;
-        votingPeriod = newPeriod;
-        emit VotingPeriodUpdated(oldPeriod, newPeriod);
-    }
-
-    function setTimelockDelay(uint256 newDelay) external onlyRole(DEFAULT_ADMIN_ROLE) {
-        if (newDelay < MIN_TIMELOCK_DELAY || newDelay > MAX_TIMELOCK_DELAY) {
-            revert InvalidDelayBounds(newDelay, MIN_TIMELOCK_DELAY, MAX_TIMELOCK_DELAY);
-        }
-        uint256 oldDelay = timelockDelay;
-        timelockDelay = newDelay;
-        emit TimelockDelayUpdated(oldDelay, newDelay);
+        defaultVotingPeriod = votingPeriod_;
+        defaultTimelockDelay = timelockDelay_;
+        emit GovernanceDelaysUpdated(votingPeriod_, timelockDelay_);
     }
 
     function pause() external onlyRole(PAUSER_ROLE) {
@@ -876,193 +515,596 @@ contract HadETasarEngine is AccessControl, Pausable, ReentrancyGuard {
         _unpause();
     }
 
-    // ------------------------------------------------------------
-    // Internal Helpers (Stack-Safe & Slither-Clean)
-    // ------------------------------------------------------------
+    // ========================================================================
+    // Guardian & Judicial Functions
+    // ========================================================================
 
-    function _getValidatedTier(address citizen) internal view returns (uint8) {
-        uint8 tier = levelProvider.getCitizenLevel(citizen);
-        if (tier > MAX_TIER) revert InvalidTier(tier);
-        return tier;
+    function setCitizenFreeze(address citizen, bool frozen) external onlyRole(GUARDIAN_ROLE) {
+        if (citizen == address(0)) revert ZeroAddress();
+        _accounts[citizen].frozen = frozen;
+        emit CitizenFreezeUpdated(citizen, frozen, _msgSender());
     }
 
-    function _getActiveLeasedBalance(address citizen) internal view returns (uint256) {
-        CitizenAccount storage acc = _accounts[citizen];
-        if (acc.leaseExpiresAt != 0 && block.timestamp > acc.leaseExpiresAt) {
-            return 0;
+    function judicialUnfreeze(address citizen) external onlyRole(JUDICIAL_ROLE) {
+        if (citizen == address(0)) revert ZeroAddress();
+        _accounts[citizen].frozen = false;
+        emit CitizenFreezeUpdated(citizen, false, _msgSender());
+    }
+
+    function judicialSetPenalty(address citizen, uint256 penaltyBps) external onlyRole(JUDICIAL_ROLE) {
+        if (citizen == address(0)) revert ZeroAddress();
+        if (penaltyBps > BPS_DENOMINATOR) revert InvalidPenaltyBps(penaltyBps);
+        _accounts[citizen].penaltyBps = penaltyBps;
+        emit CitizenPenaltyUpdated(citizen, penaltyBps, _msgSender());
+    }
+
+    // ========================================================================
+    // Market Lease Functions (Isolated Non-Extending Tranches)
+    // ========================================================================
+
+    function marketLeaseCapacity(
+        address citizen,
+        uint256 amountScaled,
+        uint256 durationSeconds
+    ) external onlyRole(MARKET_ROLE) whenNotPaused {
+        if (citizen == address(0)) revert ZeroAddress();
+        if (amountScaled == 0) revert ZeroAmount();
+        if (durationSeconds == 0) revert InvalidLeaseDuration();
+
+        _pruneExpiredLeases(citizen);
+
+        LeaseTranche[] storage tranches = _leaseTranches[citizen];
+        if (tranches.length >= MAX_ACTIVE_LEASES) {
+            revert MaxActiveLeasesReached(MAX_ACTIVE_LEASES);
         }
-        return acc.leasedBalanceScaled;
+
+        uint256 expiresAt = block.timestamp + durationSeconds;
+        tranches.push(LeaseTranche({
+            amountScaled: amountScaled,
+            expiresAt: expiresAt
+        }));
+
+        uint256 totalLeased = getLeasedHadETasar(citizen);
+        emit CapacityLeased(citizen, amountScaled, totalLeased, expiresAt);
     }
 
-    function _resolveQuorum(
-        ProposalType proposalType,
-        uint8 targetLevel,
-        uint256 fallbackQuorumScaled
-    ) internal view returns (uint256 finalQuorum) {
-        if (address(quorumCalculator) != address(0)) {
-            finalQuorum = quorumCalculator.calculateQuorum(
-                uint8(proposalType),
-                targetLevel,
-                fallbackQuorumScaled
-            );
-        } else {
-            finalQuorum = fallbackQuorumScaled;
-        }
-        if (finalQuorum == 0) revert InvalidQuorum();
+    function marketRevokeLease(address citizen) external onlyRole(MARKET_ROLE) {
+        if (citizen == address(0)) revert ZeroAddress();
+        uint256 revoked = getLeasedHadETasar(citizen);
+        delete _leaseTranches[citizen];
+        emit LeaseRevoked(citizen, revoked);
     }
 
-    function _storeProposal(
-        ProposalType proposalType,
+    // ========================================================================
+    // Proposals & Governance Lifecycle (Supports Default & Custom 30d+ Periods)
+    // ========================================================================
+
+    function createProposal(
         uint8 targetLevel,
-        uint256 settlementRadius,
         uint256 multiplierBps,
-        uint256 finalQuorum,
-        bytes32 metadataHash
-    ) internal returns (uint256 proposalId) {
-        proposalId = nextProposalId++;
-        Proposal storage p = _proposals[proposalId];
-        p.id = proposalId;
-        p.proposer = msg.sender;
-        p.proposalType = proposalType;
-        p.targetLevel = targetLevel;
-        p.settlementRadius = settlementRadius;
-        p.multiplierBps = multiplierBps;
-        p.quorumRequiredScaled = finalQuorum;
-        p.createdAt = block.timestamp;
-        p.votingEndsAt = block.timestamp + votingPeriod;
-        p.executableAt = p.votingEndsAt + timelockDelay;
-        p.metadataHash = metadataHash;
+        uint256 baseQuorumScaled
+    ) external whenNotPaused nonReentrant returns (uint256 proposalId) {
+        return _createStandardProposal(targetLevel, multiplierBps, baseQuorumScaled, 0);
     }
 
-    function _emitProposalCreated(uint256 proposalId) internal {
-        Proposal storage p = _proposals[proposalId];
-        emit ProposalCreated(
-            p.id,
-            p.proposer,
-            p.proposalType,
-            p.targetLevel,
-            p.settlementRadius,
-            p.multiplierBps,
-            p.quorumRequiredScaled,
-            p.votingEndsAt,
-            p.executableAt
-        );
+    function createProposal(
+        uint8 targetLevel,
+        uint256 multiplierBps,
+        uint256 baseQuorumScaled,
+        uint256 customVotingPeriod
+    ) external whenNotPaused nonReentrant returns (uint256 proposalId) {
+        return _createStandardProposal(targetLevel, multiplierBps, baseQuorumScaled, customVotingPeriod);
     }
 
-    function _notifyProposalCreated(uint256 proposalId, uint8 proposerLevel) internal {
-        if (address(proposalRuleHook) != address(0)) {
-            Proposal storage p = _proposals[proposalId];
-            proposalRuleHook.onProposalCreated(
-                p.id,
-                p.proposer,
-                proposerLevel,
-                uint8(p.proposalType),
-                p.targetLevel,
-                p.settlementRadius,
-                p.multiplierBps
-            );
-        }
+    function createSettlementLiberationProposal(
+        uint256 settlementRadiusMeters,
+        uint256 multiplierBps,
+        uint256 baseQuorumScaled
+    ) external whenNotPaused nonReentrant returns (uint256 proposalId) {
+        return _createSettlementProposal(settlementRadiusMeters, multiplierBps, baseQuorumScaled, 0);
     }
 
-    function _validateVoteEligibility(uint256 proposalId, address voter) internal view returns (uint8 voterLevel) {
+    function createSettlementLiberationProposal(
+        uint256 settlementRadiusMeters,
+        uint256 multiplierBps,
+        uint256 baseQuorumScaled,
+        uint256 customVotingPeriod
+    ) external whenNotPaused nonReentrant returns (uint256 proposalId) {
+        return _createSettlementProposal(settlementRadiusMeters, multiplierBps, baseQuorumScaled, customVotingPeriod);
+    }
+
+    function castVote(
+        uint256 proposalId,
+        bool support,
+        uint256 amountToConsumeScaled
+    ) external whenNotPaused nonReentrant {
+        if (amountToConsumeScaled == 0) revert ZeroAmount();
+
         Proposal storage prop = _proposals[proposalId];
         if (prop.id == 0) revert ProposalNotFound(proposalId);
-        if (block.timestamp > prop.votingEndsAt) revert VotingEnded(prop.votingEndsAt);
-        if (prop.executed) revert ProposalAlreadyExecuted(proposalId);
+        if (block.timestamp >= prop.votingEndsAt) revert VotingEnded(proposalId);
+
+        address voter = _msgSender();
         if (hasVoted[proposalId][voter]) revert AlreadyVoted(proposalId, voter);
 
-        CitizenAccount storage acc = _accounts[voter];
-        if (acc.frozen) revert AccountFrozen(voter);
+        uint8 voterLevel = _validateVoteEligibility(voter);
+        (uint256 leasedUsed, uint256 nativeUsed, uint256 remainingNative) = _consumeCapacity(
+            voter,
+            voterLevel,
+            amountToConsumeScaled
+        );
 
-        voterLevel = _getValidatedTier(voter);
-        uint256 requiredCooldown = voterLevel == 0 ? GUEST_COOLDOWN_SECONDS : COOLDOWN_SECONDS;
-        if (acc.lastConsumeTime != 0 && block.timestamp < acc.lastConsumeTime + requiredCooldown) {
-            revert CooldownActive(acc.lastConsumeTime + requiredCooldown);
-        }
-    }
-
-    function _consumeCapacity(address voter, uint256 amountScaled) internal returns (uint256 remainingTotalScaled) {
-        CitizenAccount storage acc = _accounts[voter];
-        uint256 nativeAvailable = getNativeHadETasar(voter);
-        uint256 activeLeased = _getActiveLeasedBalance(voter);
-        uint256 totalAvailable = nativeAvailable + activeLeased;
-
-        if (amountScaled > totalAvailable) {
-            revert InsufficientHadETasar(amountScaled, totalAvailable);
-        }
-
-        // Clear expired lease metadata if needed
-        if (acc.leaseExpiresAt != 0 && block.timestamp > acc.leaseExpiresAt) {
-            acc.leasedBalanceScaled = 0;
-            acc.leaseExpiresAt = 0;
-        }
-
-        uint256 nativeToDeduct;
-        if (activeLeased >= amountScaled) {
-            acc.leasedBalanceScaled = activeLeased - amountScaled;
-            nativeToDeduct = 0;
-        } else {
-            acc.leasedBalanceScaled = 0;
-            acc.leaseExpiresAt = 0;
-            nativeToDeduct = amountScaled - activeLeased;
-        }
-
-        if (nativeToDeduct > 0) {
-            uint256 remainingNative = nativeAvailable - nativeToDeduct;
-            acc.initialized = true;
-            acc.balanceScaled = remainingNative;
-            acc.lastUpdate = block.timestamp;
-            acc.depletedAt = remainingNative == 0 ? block.timestamp : 0;
-        } else if (nativeAvailable > 0 && acc.depletedAt != 0) {
-            acc.initialized = true;
-            acc.balanceScaled = nativeAvailable;
-            acc.lastUpdate = block.timestamp;
-            acc.depletedAt = 0;
-        }
-
-        acc.lastConsumeTime = block.timestamp;
-        remainingTotalScaled = totalAvailable - amountScaled;
-    }
-
-    function _recordVote(
-        uint256 proposalId,
-        address voter,
-        uint256 amountScaled,
-        bool support
-    ) internal returns (uint256 effectiveImpactScaled) {
-        Proposal storage prop = _proposals[proposalId];
         hasVoted[proposalId][voter] = true;
+        uint256 effectiveImpact = _recordVote(prop, voter, support, amountToConsumeScaled);
 
-        uint256 baseImpact = Math.mulDiv(amountScaled, prop.multiplierBps, BPS_DENOMINATOR);
-        uint16 penalty = _accounts[voter].penaltyBps;
-        effectiveImpactScaled = penalty == 0
-            ? baseImpact
-            : Math.mulDiv(baseImpact, BPS_DENOMINATOR - penalty, BPS_DENOMINATOR);
+        emit HadETasarConsumed(
+            proposalId,
+            voter,
+            voterLevel,
+            support,
+            amountToConsumeScaled,
+            leasedUsed,
+            nativeUsed,
+            effectiveImpact,
+            remainingNative
+        );
 
-        if (support) {
-            prop.forVotes += effectiveImpactScaled;
-        } else {
-            prop.againstVotes += effectiveImpactScaled;
-        }
-    }
-
-    function _notifyVoteCast(
-        uint256 proposalId,
-        address voter,
-        uint8 voterLevel,
-        uint256 amountScaled,
-        uint256 effectiveImpactScaled,
-        bool support
-    ) internal {
         if (address(proposalRuleHook) != address(0)) {
             proposalRuleHook.onVoteCast(
                 proposalId,
                 voter,
                 voterLevel,
-                amountScaled,
-                effectiveImpactScaled,
-                support
+                support,
+                amountToConsumeScaled,
+                effectiveImpact
             );
         }
+    }
+
+    function executeProposal(uint256 proposalId) external onlyRole(EXECUTOR_ROLE) whenNotPaused nonReentrant {
+        Proposal storage prop = _proposals[proposalId];
+        if (prop.id == 0) revert ProposalNotFound(proposalId);
+        if (prop.executed) revert ProposalAlreadyExecuted(proposalId);
+        if (block.timestamp < prop.executableAt) revert TimelockNotExpired(prop.executableAt);
+
+        uint256 totalVotes = prop.forVotesScaled + prop.againstVotesScaled;
+        if (totalVotes < prop.quorumRequiredScaled) {
+            revert QuorumNotReached(totalVotes, prop.quorumRequiredScaled);
+        }
+        if (prop.forVotesScaled <= prop.againstVotesScaled) {
+            revert ProposalDefeated(prop.forVotesScaled, prop.againstVotesScaled);
+        }
+
+        prop.executed = true;
+        emit ProposalExecuted(proposalId, _msgSender());
+
+        if (address(proposalRuleHook) != address(0)) {
+            proposalRuleHook.onProposalExecuted(
+                proposalId,
+                _msgSender(),
+                prop.isSettlementLiberation,
+                prop.settlementRadiusMeters
+            );
+        }
+    }
+
+    // ========================================================================
+    // Internal Helpers (Stack-Safe & Cleanly Separated)
+    // ========================================================================
+
+    function _createStandardProposal(
+        uint8 targetLevel,
+        uint256 multiplierBps,
+        uint256 baseQuorumScaled,
+        uint256 customVotingPeriod
+    ) internal returns (uint256 proposalId) {
+        address proposer = _msgSender();
+        if (_accounts[proposer].frozen) revert CitizenFrozen(proposer);
+
+        uint8 proposerLevel = _validatedLevel(proposer);
+        if (targetLevel > MAX_TIER) revert InvalidCitizenLevel(targetLevel);
+        if (targetLevel < proposerLevel) revert UnauthorizedTargetLevel(proposerLevel, targetLevel);
+        if (multiplierBps == 0 || multiplierBps > MAX_MULTIPLIER_BPS) {
+            revert InvalidMultiplier(multiplierBps);
+        }
+
+        uint256 resolvedVotingPeriod = _resolveVotingPeriod(
+            proposer,
+            proposerLevel,
+            targetLevel,
+            false,
+            0,
+            customVotingPeriod
+        );
+        uint256 resolvedQuorum = _resolveQuorum(proposerLevel, targetLevel, false, baseQuorumScaled);
+
+        proposalId = _storeProposal(
+            proposer,
+            proposerLevel,
+            targetLevel,
+            multiplierBps,
+            resolvedQuorum,
+            resolvedVotingPeriod,
+            false,
+            0
+        );
+
+        if (address(proposalRuleHook) != address(0)) {
+            proposalRuleHook.onProposalCreated(
+                proposalId,
+                proposer,
+                proposerLevel,
+                targetLevel,
+                false,
+                0,
+                multiplierBps
+            );
+        }
+    }
+
+    function _createSettlementProposal(
+        uint256 settlementRadiusMeters,
+        uint256 multiplierBps,
+        uint256 baseQuorumScaled,
+        uint256 customVotingPeriod
+    ) internal returns (uint256 proposalId) {
+        address proposer = _msgSender();
+        if (_accounts[proposer].frozen) revert CitizenFrozen(proposer);
+
+        uint8 proposerLevel = _validatedLevel(proposer);
+        if (proposerLevel != MAX_TIER) revert DadgozarOnly(proposerLevel);
+        if (
+            settlementRadiusMeters < MIN_SETTLEMENT_RADIUS ||
+            settlementRadiusMeters > MAX_SETTLEMENT_RADIUS
+        ) {
+            revert InvalidSettlementRadius(settlementRadiusMeters);
+        }
+        if (multiplierBps == 0 || multiplierBps > MAX_MULTIPLIER_BPS) {
+            revert InvalidMultiplier(multiplierBps);
+        }
+
+        uint256 resolvedVotingPeriod = _resolveVotingPeriod(
+            proposer,
+            proposerLevel,
+            MAX_TIER,
+            true,
+            settlementRadiusMeters,
+            customVotingPeriod
+        );
+        uint256 resolvedQuorum = _resolveQuorum(proposerLevel, MAX_TIER, true, baseQuorumScaled);
+
+        proposalId = _storeProposal(
+            proposer,
+            proposerLevel,
+            MAX_TIER,
+            multiplierBps,
+            resolvedQuorum,
+            resolvedVotingPeriod,
+            true,
+            settlementRadiusMeters
+        );
+
+        if (address(proposalRuleHook) != address(0)) {
+            proposalRuleHook.onProposalCreated(
+                proposalId,
+                proposer,
+                proposerLevel,
+                MAX_TIER,
+                true,
+                settlementRadiusMeters,
+                multiplierBps
+            );
+        }
+    }
+
+    function _resolveVotingPeriod(
+        address proposer,
+        uint8 proposerLevel,
+        uint8 targetLevel,
+        bool isSettlementLiberation,
+        uint256 settlementRadiusMeters,
+        uint256 customVotingPeriod
+    ) internal view returns (uint256 resolvedPeriod) {
+        resolvedPeriod = customVotingPeriod == 0 ? defaultVotingPeriod : customVotingPeriod;
+
+        if (address(proposalRuleHook) != address(0)) {
+            uint256 hookPeriod = proposalRuleHook.resolveVotingPeriod(
+                proposer,
+                proposerLevel,
+                targetLevel,
+                isSettlementLiberation,
+                settlementRadiusMeters,
+                resolvedPeriod
+            );
+            if (hookPeriod != 0) {
+                resolvedPeriod = hookPeriod;
+            }
+        }
+
+        if (resolvedPeriod < MIN_VOTING_PERIOD || resolvedPeriod > MAX_VOTING_PERIOD) {
+            revert InvalidDelayBounds();
+        }
+    }
+
+    function _storeProposal(
+        address proposer,
+        uint8 proposerLevel,
+        uint8 targetLevel,
+        uint256 multiplierBps,
+        uint256 resolvedQuorum,
+        uint256 resolvedVotingPeriod,
+        bool isSettlementLiberation,
+        uint256 settlementRadiusMeters
+    ) internal returns (uint256 proposalId) {
+        proposalId = ++proposalCount;
+        uint256 votingEndsAt = block.timestamp + resolvedVotingPeriod;
+        uint256 executableAt = votingEndsAt + defaultTimelockDelay;
+
+        _proposals[proposalId] = Proposal({
+            id: proposalId,
+            proposer: proposer,
+            proposerLevel: proposerLevel,
+            targetLevel: targetLevel,
+            multiplierBps: multiplierBps,
+            quorumRequiredScaled: resolvedQuorum,
+            forVotesScaled: 0,
+            againstVotesScaled: 0,
+            createdAt: block.timestamp,
+            votingEndsAt: votingEndsAt,
+            executableAt: executableAt,
+            isSettlementLiberation: isSettlementLiberation,
+            settlementRadiusMeters: settlementRadiusMeters,
+            executed: false
+        });
+
+        emit ProposalCreated(
+            proposalId,
+            proposer,
+            proposerLevel,
+            targetLevel,
+            multiplierBps,
+            resolvedQuorum,
+            votingEndsAt,
+            executableAt,
+            isSettlementLiberation,
+            settlementRadiusMeters
+        );
+    }
+
+    function _validateVoteEligibility(address voter) internal view returns (uint8 voterLevel) {
+        CitizenAccount storage acct = _accounts[voter];
+        if (acct.frozen) revert CitizenFrozen(voter);
+
+        voterLevel = _validatedLevel(voter);
+        if (acct.lastActionAt != 0) {
+            uint256 cooldown = voterLevel == 0 ? GUEST_COOLDOWN_SECONDS : COOLDOWN_SECONDS;
+            uint256 nextAllowed = acct.lastActionAt + cooldown;
+            if (block.timestamp < nextAllowed) {
+                revert CooldownActive(nextAllowed);
+            }
+        }
+    }
+
+    function _consumeCapacity(
+        address voter,
+        uint8 voterLevel,
+        uint256 amountToConsumeScaled
+    ) internal returns (uint256 leasedUsed, uint256 nativeUsed, uint256 remainingNative) {
+        _pruneExpiredLeases(voter);
+
+        uint256 availableNative = _computeNativeCapacity(voter, voterLevel);
+        uint256 availableLeased = getLeasedHadETasar(voter);
+
+        uint256 totalAvailable = availableLeased + availableNative;
+        if (totalAvailable < amountToConsumeScaled) {
+            revert InsufficientHadETasar(totalAvailable, amountToConsumeScaled);
+        }
+
+        if (availableLeased >= amountToConsumeScaled) {
+            leasedUsed = amountToConsumeScaled;
+            _consumeLeasedTranches(voter, amountToConsumeScaled);
+        } else {
+            leasedUsed = availableLeased;
+            if (availableLeased > 0) {
+                delete _leaseTranches[voter];
+            }
+            nativeUsed = amountToConsumeScaled - availableLeased;
+        }
+
+        CitizenAccount storage acct = _accounts[voter];
+        remainingNative = availableNative - nativeUsed;
+
+        acct.initialized = true;
+        acct.storedBalanceScaled = remainingNative;
+        acct.lastUpdate = block.timestamp;
+        acct.lastActionAt = block.timestamp;
+
+        if (remainingNative == 0) {
+            if (acct.depletedAt == 0) {
+                acct.depletedAt = block.timestamp;
+            }
+        } else {
+            acct.depletedAt = 0;
+        }
+    }
+
+    function _pruneExpiredLeases(address citizen) internal {
+        LeaseTranche[] storage tranches = _leaseTranches[citizen];
+        uint256 i = 0;
+        while (i < tranches.length) {
+            if (tranches[i].expiresAt <= block.timestamp || tranches[i].amountScaled == 0) {
+                tranches[i] = tranches[tranches.length - 1];
+                tranches.pop();
+            } else {
+                unchecked {
+                    ++i;
+                }
+            }
+        }
+    }
+
+    function _consumeLeasedTranches(address citizen, uint256 amountToConsume) internal {
+        LeaseTranche[] storage tranches = _leaseTranches[citizen];
+        uint256 remaining = amountToConsume;
+
+        // Consume earliest-expiring lease tranches first so older leases never inherit later expiries
+        while (remaining > 0 && tranches.length > 0) {
+            uint256 earliestIdx = 0;
+            uint256 earliestExpiry = tranches[0].expiresAt;
+
+            for (uint256 i = 1; i < tranches.length; ) {
+                if (tranches[i].expiresAt < earliestExpiry) {
+                    earliestExpiry = tranches[i].expiresAt;
+                    earliestIdx = i;
+                }
+                unchecked {
+                    ++i;
+                }
+            }
+
+            uint256 trancheAmt = tranches[earliestIdx].amountScaled;
+            if (trancheAmt <= remaining) {
+                remaining -= trancheAmt;
+                tranches[earliestIdx] = tranches[tranches.length - 1];
+                tranches.pop();
+            } else {
+                tranches[earliestIdx].amountScaled = trancheAmt - remaining;
+                remaining = 0;
+            }
+        }
+    }
+
+    function _recordVote(
+        Proposal storage prop,
+        address voter,
+        bool support,
+        uint256 amountConsumedScaled
+    ) internal returns (uint256 effectiveImpact) {
+        uint256 baseImpact = Math.mulDiv(amountConsumedScaled, prop.multiplierBps, BPS_DENOMINATOR);
+        uint256 penalty = _accounts[voter].penaltyBps;
+        effectiveImpact = penalty == 0
+            ? baseImpact
+            : Math.mulDiv(baseImpact, BPS_DENOMINATOR - penalty, BPS_DENOMINATOR);
+
+        if (support) {
+            prop.forVotesScaled += effectiveImpact;
+        } else {
+            prop.againstVotesScaled += effectiveImpact;
+        }
+    }
+
+    function _resolveQuorum(
+        uint8 proposerLevel,
+        uint8 targetLevel,
+        bool isSettlementLiberation,
+        uint256 baseQuorumScaled
+    ) internal view returns (uint256) {
+        if (address(quorumCalculator) != address(0)) {
+            return quorumCalculator.calculateQuorum(
+                proposerLevel,
+                targetLevel,
+                isSettlementLiberation,
+                baseQuorumScaled
+            );
+        }
+        return baseQuorumScaled;
+    }
+
+    function _computeNativeCapacity(address citizen, uint8 level) internal view returns (uint256) {
+        uint256 maxCap = _tierMaxCapacity[level];
+        CitizenAccount storage acct = _accounts[citizen];
+
+        if (!acct.initialized) {
+            return maxCap;
+        }
+
+        uint256 current = acct.storedBalanceScaled > maxCap ? maxCap : acct.storedBalanceScaled;
+        if (current == maxCap) {
+            return maxCap;
+        }
+
+        if (acct.depletedAt != 0) {
+            uint256 elapsedMinutes = (block.timestamp - acct.depletedAt) / 60;
+            if (elapsedMinutes == 0) return current;
+            // slither-disable-next-line divide-before-multiply
+            uint256 recovered = (elapsedMinutes * maxCap) / RECHARGE_CYCLE_MINUTES;
+            uint256 total = current + recovered;
+            return total > maxCap ? maxCap : total;
+        } else {
+            uint256 elapsedSeconds = block.timestamp - acct.lastUpdate;
+            if (elapsedSeconds == 0) return current;
+            uint256 recovered = Math.mulDiv(maxCap, elapsedSeconds, RECHARGE_CYCLE_SECONDS);
+            uint256 total = current + recovered;
+            return total > maxCap ? maxCap : total;
+        }
+    }
+
+    function _validatedLevel(address user) internal view returns (uint8 level) {
+        level = levelProvider.getCitizenLevel(user);
+        if (level > MAX_TIER) revert InvalidCitizenLevel(level);
+    }
+
+    // ========================================================================
+    // View Functions
+    // ========================================================================
+
+    function getTierMaxCapacity(uint8 level) external view returns (uint256) {
+        if (level > MAX_TIER) revert InvalidCitizenLevel(level);
+        return _tierMaxCapacity[level];
+    }
+
+    function getNativeHadETasar(address citizen) public view returns (uint256) {
+        uint8 level = _validatedLevel(citizen);
+        return _computeNativeCapacity(citizen, level);
+    }
+
+    function getLeasedHadETasar(address citizen) public view returns (uint256 totalLeased) {
+        LeaseTranche[] storage tranches = _leaseTranches[citizen];
+        for (uint256 i = 0; i < tranches.length; ) {
+            if (tranches[i].expiresAt > block.timestamp) {
+                totalLeased += tranches[i].amountScaled;
+            }
+            unchecked {
+                ++i;
+            }
+        }
+    }
+
+    function getActiveLeaseCount(address citizen) external view returns (uint256 count) {
+        LeaseTranche[] storage tranches = _leaseTranches[citizen];
+        for (uint256 i = 0; i < tranches.length; ) {
+            if (tranches[i].expiresAt > block.timestamp && tranches[i].amountScaled > 0) {
+                ++count;
+            }
+            unchecked {
+                ++i;
+            }
+        }
+    }
+
+    function getLeaseTranche(address citizen, uint256 index) external view returns (uint256 amountScaled, uint256 expiresAt) {
+        LeaseTranche storage tranche = _leaseTranches[citizen][index];
+        return (tranche.amountScaled, tranche.expiresAt);
+    }
+
+    function getCurrentHadETasar(address citizen) external view returns (uint256) {
+        return getNativeHadETasar(citizen) + getLeasedHadETasar(citizen);
+    }
+
+    function getProposal(uint256 proposalId) external view returns (Proposal memory) {
+        if (_proposals[proposalId].id == 0) revert ProposalNotFound(proposalId);
+        return _proposals[proposalId];
+    }
+
+    function isCitizenFrozen(address citizen) external view returns (bool) {
+        return _accounts[citizen].frozen;
+    }
+
+    function getPenaltyBps(address citizen) external view returns (uint256) {
+        return _accounts[citizen].penaltyBps;
+    }
+
+    function calculateQuadraticWeight(uint256 stakeAmount) external pure returns (uint256) {
+        return Math.sqrt(stakeAmount);
     }
 }
