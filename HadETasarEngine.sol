@@ -255,7 +255,12 @@ interface IQuorumCalculator {
 }
 
 interface IHadETasarMarket {
-    function onLeaseSettled(address citizen, uint256 amountScaled, uint256 expiresAt) external;
+    function onLeaseSettled(
+        address lessor,
+        address lessee,
+        uint256 amountScaled,
+        uint256 expiresAt
+    ) external;
 }
 
 interface IJudicialModule {
@@ -263,7 +268,7 @@ interface IJudicialModule {
 }
 
 // ============================================================================
-// HadETasarEngine Core Kernel v2.2 (MR-GOV-SPEC-001)
+// HadETasarEngine Core Kernel v2.3 — Audited Final Freeze (MR-GOV-SPEC-001)
 // ============================================================================
 
 contract HadETasarEngine is AccessControl, Pausable, ReentrancyGuard {
@@ -392,8 +397,14 @@ contract HadETasarEngine is AccessControl, Pausable, ReentrancyGuard {
     event ProposalExecuted(uint256 indexed proposalId, address indexed executor);
     event CitizenFreezeUpdated(address indexed citizen, bool frozen, address indexed actor);
     event CitizenPenaltyUpdated(address indexed citizen, uint256 penaltyBps, address indexed actor);
-    event CapacityLeased(address indexed citizen, uint256 addedScaled, uint256 totalLeasedScaled, uint256 expiresAt);
-    event LeaseRevoked(address indexed citizen, uint256 revokedScaled);
+    event CapacityLeased(
+        address indexed lessor,
+        address indexed lessee,
+        uint256 addedScaled,
+        uint256 totalLeasedScaled,
+        uint256 expiresAt
+    );
+    event LeaseRevoked(address indexed lessee, uint256 revokedScaled);
 
     error ZeroAddress();
     error InvalidCitizenLevel(uint8 level);
@@ -401,6 +412,7 @@ contract HadETasarEngine is AccessControl, Pausable, ReentrancyGuard {
     error CooldownActive(uint256 nextAllowedTimestamp);
     error InsufficientHadETasar(uint256 availableScaled, uint256 requiredScaled);
     error ZeroAmount();
+    error SelfLeaseNotAllowed();
     error InvalidMultiplier(uint256 multiplierBps);
     error InvalidPenaltyBps(uint256 penaltyBps);
     error InvalidDelayBounds();
@@ -539,21 +551,42 @@ contract HadETasarEngine is AccessControl, Pausable, ReentrancyGuard {
     }
 
     // ========================================================================
-    // Market Lease Functions (Isolated Non-Extending Tranches)
+    // Market Lease Functions (Anti-Double-Spend Deduction + Isolated Tranches)
     // ========================================================================
 
     function marketLeaseCapacity(
-        address citizen,
+        address lessor,
+        address lessee,
         uint256 amountScaled,
         uint256 durationSeconds
     ) external onlyRole(MARKET_ROLE) whenNotPaused {
-        if (citizen == address(0)) revert ZeroAddress();
+        if (lessor == address(0) || lessee == address(0)) revert ZeroAddress();
+        if (lessor == lessee) revert SelfLeaseNotAllowed();
         if (amountScaled == 0) revert ZeroAmount();
         if (durationSeconds == 0) revert InvalidLeaseDuration();
+        if (_accounts[lessor].frozen) revert CitizenFrozen(lessor);
+        if (_accounts[lessee].frozen) revert CitizenFrozen(lessee);
 
-        _pruneExpiredLeases(citizen);
+        uint8 lessorLevel = _validatedLevel(lessor);
+        _validatedLevel(lessee);
 
-        LeaseTranche[] storage tranches = _leaseTranches[citizen];
+        uint256 lessorNative = _computeNativeCapacity(lessor, lessorLevel);
+        if (lessorNative < amountScaled) {
+            revert InsufficientHadETasar(lessorNative, amountScaled);
+        }
+
+        // Deduct leased amount from lessor's native capacity to prevent double-spending
+        CitizenAccount storage lessorAcct = _accounts[lessor];
+        uint256 remainingLessorNative = lessorNative - amountScaled;
+
+        lessorAcct.initialized = true;
+        lessorAcct.storedBalanceScaled = remainingLessorNative;
+        lessorAcct.lastUpdate = block.timestamp;
+        lessorAcct.depletedAt = remainingLessorNative == 0 ? block.timestamp : 0;
+
+        _pruneExpiredLeases(lessee);
+
+        LeaseTranche[] storage tranches = _leaseTranches[lessee];
         if (tranches.length >= MAX_ACTIVE_LEASES) {
             revert MaxActiveLeasesReached(MAX_ACTIVE_LEASES);
         }
@@ -564,19 +597,19 @@ contract HadETasarEngine is AccessControl, Pausable, ReentrancyGuard {
             expiresAt: expiresAt
         }));
 
-        uint256 totalLeased = getLeasedHadETasar(citizen);
-        emit CapacityLeased(citizen, amountScaled, totalLeased, expiresAt);
+        uint256 totalLeased = getLeasedHadETasar(lessee);
+        emit CapacityLeased(lessor, lessee, amountScaled, totalLeased, expiresAt);
     }
 
-    function marketRevokeLease(address citizen) external onlyRole(MARKET_ROLE) {
-        if (citizen == address(0)) revert ZeroAddress();
-        uint256 revoked = getLeasedHadETasar(citizen);
-        delete _leaseTranches[citizen];
-        emit LeaseRevoked(citizen, revoked);
+    function marketRevokeLease(address lessee) external onlyRole(MARKET_ROLE) {
+        if (lessee == address(0)) revert ZeroAddress();
+        uint256 revoked = getLeasedHadETasar(lessee);
+        delete _leaseTranches[lessee];
+        emit LeaseRevoked(lessee, revoked);
     }
 
     // ========================================================================
-    // Proposals & Governance Lifecycle (Supports Default & Custom 30d+ Periods)
+    // Proposals & Governance Lifecycle (Supports Default & Custom 30d-60d Periods)
     // ========================================================================
 
     function createProposal(
@@ -913,18 +946,13 @@ contract HadETasarEngine is AccessControl, Pausable, ReentrancyGuard {
 
         CitizenAccount storage acct = _accounts[voter];
         remainingNative = availableNative - nativeUsed;
-
-        acct.initialized = true;
-        acct.storedBalanceScaled = remainingNative;
-        acct.lastUpdate = block.timestamp;
         acct.lastActionAt = block.timestamp;
 
-        if (remainingNative == 0) {
-            if (acct.depletedAt == 0) {
-                acct.depletedAt = block.timestamp;
-            }
-        } else {
-            acct.depletedAt = 0;
+        if (nativeUsed > 0) {
+            acct.initialized = true;
+            acct.storedBalanceScaled = remainingNative;
+            acct.lastUpdate = block.timestamp;
+            acct.depletedAt = remainingNative == 0 ? block.timestamp : 0;
         }
     }
 
