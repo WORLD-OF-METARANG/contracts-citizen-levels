@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-/**
- * @title IHadETasarCoreTarget
- * @notice Minimal target interface used by Market and Judicial plugin mocks to call HadETasarEngine.
- */
-interface IHadETasarCoreTarget {
+import "../interfaces/IHadETasarPlugins.sol";
+
+interface IHadETasarEngineMockTarget {
     function marketLeaseCapacity(
         address lessor,
         address lessee,
@@ -13,203 +11,205 @@ interface IHadETasarCoreTarget {
         uint256 durationSeconds
     ) external;
 
-    function marketRevokeLease(address lessee) external;
+    function judicialUnfreeze(address citizen) external;
 
-    function judicialUnfreeze(address citizen, uint256 caseId) external;
-
-    function judicialSetPenalty(address citizen, uint16 penaltyBps, uint256 caseId) external;
+    function judicialSetPenalty(address citizen, uint256 penaltyBps) external;
 }
 
-/**
- * @title MockCitizenshipLevelProvider
- * @notice Layer-1 citizenship mock returning citizen levels (0..13) until final identity contract is deployed.
- */
-contract MockCitizenshipLevelProvider {
+contract MockCitizenshipLevelProvider is ICitizenshipLevelProvider {
+    address public owner;
     mapping(address => uint8) private _levels;
 
-    function setLevel(address user, uint8 level) external {
+    error NotOwner();
+    error ZeroAddress();
+    error LengthMismatch();
+
+    constructor(address owner_) {
+        if (owner_ == address(0)) revert ZeroAddress();
+        owner = owner_;
+    }
+
+    function setCitizenLevel(address user, uint8 level) external {
+        if (msg.sender != owner) revert NotOwner();
         _levels[user] = level;
     }
 
-    function getCitizenLevel(address user) external view returns (uint8) {
+    function batchSetCitizenLevels(address[] calldata users, uint8[] calldata levels) external {
+        if (msg.sender != owner) revert NotOwner();
+        if (users.length != levels.length) revert LengthMismatch();
+        for (uint256 i = 0; i < users.length; ) {
+            _levels[users[i]] = levels[i];
+            unchecked {
+                ++i;
+            }
+        }
+    }
+
+    function getCitizenLevel(address user) external view override returns (uint8) {
         return _levels[user];
     }
 }
 
-/**
- * @title MockProposalRuleHook
- * @notice Mock implementation of IProposalRuleHook demonstrating specialized MetaRang governance rules:
- *         1) Optional 1x (10000 BPS) multiplier lock on Settlement Liberation proposals.
- *         2) Optional 13-day waiting period after executing a Settlement Liberation proposal.
- */
-contract MockProposalRuleHook {
-    uint256 public constant SETTLEMENT_WAIT_PERIOD = 13 days;
-    uint256 public constant LOCKED_MULTIPLIER_BPS = 10_000;
+contract MockProposalRuleHook is IProposalRuleHook {
+    uint256 public constant SETTLEMENT_COOLDOWN = 13 days;
+    uint256 public lastSettlementLiberatedAt;
+    uint256 public overrideVotingPeriod;
+    bool public enforceMultiplierOneOnSettlement;
 
-    bool public enforce1xOnSettlement;
-    bool public enforce13DayWaitAfterSettlement;
-    uint256 public lastSettlementExecutedAt;
+    error SettlementCooldownActive(uint256 nextAllowed);
+    error SettlementMultiplierMustBeOne();
 
-    uint256 public createdCount;
-    uint256 public voteCount;
-    uint256 public executedCount;
+    function setOverrideVotingPeriod(uint256 newPeriod) external {
+        overrideVotingPeriod = newPeriod;
+    }
 
-    error MultiplierLockedTo1x(uint256 providedBps);
-    error SettlementWaitingPeriodActive(uint256 availableAt);
+    function setEnforceMultiplierOneOnSettlement(bool enforce) external {
+        enforceMultiplierOneOnSettlement = enforce;
+    }
 
-    function setRules(bool lock1x, bool enforce13DayWait) external {
-        enforce1xOnSettlement = lock1x;
-        enforce13DayWaitAfterSettlement = enforce13DayWait;
+    function resolveVotingPeriod(
+        address,
+        uint8,
+        uint8,
+        bool,
+        uint256,
+        uint256
+    ) external view override returns (uint256) {
+        return overrideVotingPeriod;
     }
 
     function onProposalCreated(
         uint256,
         address,
         uint8,
-        uint8 proposalType,
         uint8,
+        bool isSettlementLiberation,
         uint256,
         uint256 multiplierBps
-    ) external {
-        // ProposalType.SettlementLiberation == 1
-        if (proposalType == 1) {
-            if (enforce1xOnSettlement && multiplierBps != LOCKED_MULTIPLIER_BPS) {
-                revert MultiplierLockedTo1x(multiplierBps);
+    ) external view override {
+        if (isSettlementLiberation) {
+            if (enforceMultiplierOneOnSettlement && multiplierBps != 10_000) {
+                revert SettlementMultiplierMustBeOne();
             }
             if (
-                enforce13DayWaitAfterSettlement &&
-                lastSettlementExecutedAt != 0 &&
-                block.timestamp < lastSettlementExecutedAt + SETTLEMENT_WAIT_PERIOD
+                lastSettlementLiberatedAt != 0 &&
+                block.timestamp < lastSettlementLiberatedAt + SETTLEMENT_COOLDOWN
             ) {
-                revert SettlementWaitingPeriodActive(lastSettlementExecutedAt + SETTLEMENT_WAIT_PERIOD);
+                revert SettlementCooldownActive(lastSettlementLiberatedAt + SETTLEMENT_COOLDOWN);
             }
         }
-        createdCount += 1;
     }
 
-    function onVoteCast(
-        uint256,
-        address,
-        uint8,
-        uint256,
-        uint256,
-        bool
-    ) external {
-        voteCount += 1;
-    }
+    function onVoteCast(uint256, address, uint8, bool, uint256, uint256) external pure override {}
 
     function onProposalExecuted(
         uint256,
-        uint8 proposalType,
+        address,
+        bool isSettlementLiberation,
         uint256
-    ) external {
-        if (proposalType == 1) {
-            lastSettlementExecutedAt = block.timestamp;
+    ) external override {
+        if (isSettlementLiberation) {
+            lastSettlementLiberatedAt = block.timestamp;
         }
-        executedCount += 1;
     }
 }
 
-/**
- * @title MockQuorumCalculator
- * @notice Mock implementation of IQuorumCalculator supporting per-tier dynamic quorum overrides.
- */
-contract MockQuorumCalculator {
-    mapping(uint8 => uint256) public tierQuorumOverrideScaled;
+contract MockQuorumCalculator is IQuorumCalculator {
+    uint256 public multiplierPercent = 100;
 
-    function setTierQuorum(uint8 targetLevel, uint256 quorumScaled) external {
-        tierQuorumOverrideScaled[targetLevel] = quorumScaled;
+    function setMultiplierPercent(uint256 percent) external {
+        multiplierPercent = percent;
     }
 
     function calculateQuorum(
         uint8,
-        uint8 targetLevel,
-        uint256 fallbackQuorumScaled
-    ) external view returns (uint256) {
-        uint256 customQuorum = tierQuorumOverrideScaled[targetLevel];
-        return customQuorum > 0 ? customQuorum : fallbackQuorumScaled;
+        uint8,
+        bool,
+        uint256 baseQuorumScaled
+    ) external view override returns (uint256) {
+        return (baseQuorumScaled * multiplierPercent) / 100;
     }
 }
 
-/**
- * @title MockHadETasarMarket
- * @notice Mock implementation of IHadETasarMarket for testing MARKET_ROLE capacity leasing/revocation.
- */
-contract MockHadETasarMarket {
-    address public immutable admin;
-    bool private _active = true;
+contract MockHadETasarMarket is IHadETasarMarket {
+    address public lastLessor;
+    address public lastLessee;
+    uint256 public lastAmountScaled;
+    uint256 public lastExpiresAt;
 
-    error Unauthorized();
+    event MockLeaseSettled(
+        address indexed lessor,
+        address indexed lessee,
+        uint256 amountScaled,
+        uint256 expiresAt
+    );
 
-    modifier onlyAdmin() {
-        if (msg.sender != admin) revert Unauthorized();
-        _;
+    function onLeaseSettled(
+        address lessor,
+        address lessee,
+        uint256 amountScaled,
+        uint256 expiresAt
+    ) external override {
+        lastLessor = lessor;
+        lastLessee = lessee;
+        lastAmountScaled = amountScaled;
+        lastExpiresAt = expiresAt;
+        emit MockLeaseSettled(lessor, lessee, amountScaled, expiresAt);
     }
 
-    constructor() {
-        admin = msg.sender;
-    }
-
-    function isActiveMarket() external view returns (bool) {
-        return _active;
-    }
-
-    function setActive(bool active_) external onlyAdmin {
-        _active = active_;
-    }
-
-    function leaseCapacity(
+    function settleLeaseOnEngine(
         address engine,
         address lessor,
         address lessee,
         uint256 amountScaled,
         uint256 durationSeconds
-    ) external onlyAdmin {
-        IHadETasarCoreTarget(engine).marketLeaseCapacity(lessor, lessee, amountScaled, durationSeconds);
-    }
-
-    function revokeLease(address engine, address lessee) external onlyAdmin {
-        IHadETasarCoreTarget(engine).marketRevokeLease(lessee);
+    ) external {
+        IHadETasarEngineMockTarget(engine).marketLeaseCapacity(
+            lessor,
+            lessee,
+            amountScaled,
+            durationSeconds
+        );
+        uint256 expiresAt = block.timestamp + durationSeconds;
+        lastLessor = lessor;
+        lastLessee = lessee;
+        lastAmountScaled = amountScaled;
+        lastExpiresAt = expiresAt;
+        emit MockLeaseSettled(lessor, lessee, amountScaled, expiresAt);
     }
 }
 
-/**
- * @title MockJudicialModule
- * @notice Mock implementation of IJudicialModule for testing Judge-tier (Levels 11..13) appeals and penalties.
- */
-contract MockJudicialModule {
-    address public immutable admin;
-    bool private _active = true;
+contract MockJudicialModule is IJudicialModule {
+    address public lastCitizen;
+    bool public lastUnfrozen;
+    uint256 public lastPenaltyBps;
 
-    error Unauthorized();
+    event MockAppealResolved(address indexed citizen, bool unfrozen, uint256 newPenaltyBps);
 
-    modifier onlyAdmin() {
-        if (msg.sender != admin) revert Unauthorized();
-        _;
+    function onAppealResolved(
+        address citizen,
+        bool unfrozen,
+        uint256 newPenaltyBps
+    ) external override {
+        lastCitizen = citizen;
+        lastUnfrozen = unfrozen;
+        lastPenaltyBps = newPenaltyBps;
+        emit MockAppealResolved(citizen, unfrozen, newPenaltyBps);
     }
 
-    constructor() {
-        admin = msg.sender;
-    }
-
-    function isActiveJudicialModule() external view returns (bool) {
-        return _active;
-    }
-
-    function setActive(bool active_) external onlyAdmin {
-        _active = active_;
-    }
-
-    function executeUnfreeze(address engine, address citizen, uint256 caseId) external onlyAdmin {
-        IHadETasarCoreTarget(engine).judicialUnfreeze(citizen, caseId);
-    }
-
-    function executePenalty(
+    function resolveAppealOnEngine(
         address engine,
         address citizen,
-        uint16 penaltyBps,
-        uint256 caseId
-    ) external onlyAdmin {
-        IHadETasarCoreTarget(engine).judicialSetPenalty(citizen, penaltyBps, caseId);
+        bool unfreeze,
+        uint256 newPenaltyBps
+    ) external {
+        if (unfreeze) {
+            IHadETasarEngineMockTarget(engine).judicialUnfreeze(citizen);
+        }
+        IHadETasarEngineMockTarget(engine).judicialSetPenalty(citizen, newPenaltyBps);
+        lastCitizen = citizen;
+        lastUnfrozen = unfreeze;
+        lastPenaltyBps = newPenaltyBps;
+        emit MockAppealResolved(citizen, unfreeze, newPenaltyBps);
     }
 }
