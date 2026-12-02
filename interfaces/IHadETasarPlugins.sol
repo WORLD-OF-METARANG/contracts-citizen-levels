@@ -52,7 +52,12 @@ interface IQuorumCalculator {
 }
 
 interface IHadETasarMarket {
-    function onLeaseSettled(address citizen, uint256 amountScaled, uint256 expiresAt) external;
+    function onLeaseSettled(
+        address lessor,
+        address lessee,
+        uint256 amountScaled,
+        uint256 expiresAt
+    ) external;
 }
 
 interface IJudicialModule {
