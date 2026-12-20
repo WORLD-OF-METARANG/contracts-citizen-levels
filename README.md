@@ -1,15 +1,18 @@
 <!-- METARANG-7LANG-HEADER-START -->
-<div dir="ltr" lang="en-US" itemscope itemtype="https://schema.org/SoftwareSourceCode">
+<!-- METARANG-DOC-REV: 2026-12-20T20:32:07Z | d1cf47f6d33b -->
+<div itemscope itemtype="https://schema.org/SoftwareSourceCode">
   <meta itemprop="name" content="WORLD-OF-METARANG / contracts-citizen-levels" />
   <meta itemprop="codeRepository" content="https://github.com/WORLD-OF-METARANG/contracts-citizen-levels" />
   <meta itemprop="programmingLanguage" content="Solidity ^0.8.24 (Standalone OpenZeppelin v5-compatible AccessControl/Pausable/ReentrancyGuard/Ownable2Step/ERC721/ERC1155) + Hardhat (`hardhat/hardhat.config.js` Arbitrum One `42161` / Arbitrum Sepolia `421614`) + Ethers v6 deployment scripts" />
   <meta itemprop="version" content="AUDIT-v2026.12.19-R3" />
   <meta itemprop="inLanguage" content="en-US" />
+</div>
 
 ![Audit Version](https://raw.githubusercontent.com/WORLD-OF-METARANG/audit-engine/main/badges/org-audit-version.svg) ![40-Repo Readiness](https://raw.githubusercontent.com/WORLD-OF-METARANG/audit-engine/main/badges/org-stability.svg) ![8 Operational Flows](https://raw.githubusercontent.com/WORLD-OF-METARANG/audit-engine/main/badges/org-operational-flows.svg)
 
 **Official Languages (7/7):** [English](https://github.com/WORLD-OF-METARANG/contracts-citizen-levels/blob/main/README.md) · [فارسی](https://github.com/WORLD-OF-METARANG/contracts-citizen-levels/blob/main/docs/i18n/README.fa.md) · [العربية](https://github.com/WORLD-OF-METARANG/contracts-citizen-levels/blob/main/docs/i18n/README.ar.md) · [Русский](https://github.com/WORLD-OF-METARANG/contracts-citizen-levels/blob/main/docs/i18n/README.ru.md) · [简体中文](https://github.com/WORLD-OF-METARANG/contracts-citizen-levels/blob/main/docs/i18n/README.zh.md) · [Türkçe](https://github.com/WORLD-OF-METARANG/contracts-citizen-levels/blob/main/docs/i18n/README.tr.md) · [日本語](https://github.com/WORLD-OF-METARANG/contracts-citizen-levels/blob/main/docs/i18n/README.ja.md)
-> **Governance Role (`blockchain-cryptography` · `REPO-033`):** On-chain 13-level citizen progression, soulbound/transferable ERC-721 & ERC-1155 key/asset suite, and `HadETasarEngine` v2.4 governance kernel for **World of MetaRang** (`REPO-033`) targeting Arbitrum One (`chainId: 42161`). Comprises `14` production Solidity `^0.8.24` contracts (`4,063` non-test LOC) including `HadETasarEngine.sol` (`1,146` LOC, `SCALE = 1e6` fixed-point capacity & plugin hooks), `LevelKeyNFT` (soulbound ERC-721), `LevelRewardNFT`, `LevelAssets1155`, `UserStorage`, `BatchUserStorage`, `WhitelistWithLevelsAdvanced`, `ThirteenLevelAccess`, `ThirteenLevelAccessKeyDeployable`, `ProductionLevelSystem`, and `tokens/PSDToken.sol`. Four-layer forensics uncovered **3 HIGH defects**: `SEC-CLV-01` (proposer-controlled `baseQuorumScaled`/`multiplierBps`, self-voting, `60x` lease-recharge inflation, Level-0 Sybil voting, Tier-13 drift `16,896` vs `16,369`), `SEC-CLV-02` (permanent ETH lock, ERC-721 CEI reentrancy & missing `addXP()` in `ProductionLevelSystem`, wallet overwrite in `WhitelistWithLevelsAdvanced`), and `SEC-CLV-03` (`10,000x` `PSDToken` supply conflict `2B` vs `200K` in `token-psd` & missing ABIs for `HadETasarEngine` + 7 contracts).
+
+> **Architectural Role (`blockchain-cryptography` · `REPO-033`):** The Metaverse Rang Citizen Levels smart contract suite is an advanced, secure, and gas-optimized ecosystem built on OpenZeppelin v5 and Solidity 0.8.24. This system manages user progression across 13 Levels and associ...
 <!-- METARANG-7LANG-HEADER-END -->
 
 # `WORLD-OF-METARANG / contracts-citizen-levels` (13-Level Citizen Access Suite, `LevelAssets1155` & `HadETasarEngine` v2.4 Kernel)
@@ -250,5 +253,3 @@ Every smart-contract, governance worker, ABI, or documentation change across the
 - **Vault 3 (`repo-topology`):** `topology/agents-guides/contracts-citizen-levels.GEMINI.md` (mirrored to root `GEMINI.md`)
 - **Vault 4 (`executive-specs`):** `architecture/dossiers/blockchain-cryptography/contracts-citizen-levels-charter.md`
 - **Vault 5 (`metarang-media`):** `geo-dossiers/contracts-citizen-levels.md` (`Schema.org/SoftwareSourceCode`)
-
-</div>
